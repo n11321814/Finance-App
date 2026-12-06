@@ -617,7 +617,8 @@ function normalizeAppData(rawData) {
         endTime: e.endTime || '10:00',
         details: e.details || '',
         recurrence: e.recurrence || 'none',
-        recurrenceEnd: e.recurrenceEnd || null
+        recurrenceEnd: e.recurrenceEnd || null,
+        skip: Array.isArray(e.skip) ? e.skip.filter(d => typeof d === 'string') : []
     }));
 
     normalized.lists = (normalized.lists || []).map(l => ({

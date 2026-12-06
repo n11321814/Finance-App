@@ -158,6 +158,71 @@ function payRiseTests() {
     });
 }
 
+
+// ---------- calendar ----------
+function calendarTests() {
+    const app = makeApp('2026-12-09T09:00:00+10:00');   // Wednesday; week is Mon 7 - Sun 13 Dec
+    const base = () => { const raw = sampleData(); raw.events = [
+        { id: 'one', title: 'Gym', date: '2026-12-08', startTime: '06:00', endTime: '07:00', recurrence: 'none' },
+        { id: 'rep', title: 'Cinema', date: '2026-12-01', startTime: '17:00', endTime: '23:00', recurrence: 'weekly' }
+    ]; return raw; };
+    const ev = id => app.run(`calFindEvent('${id}')`);
+    const on = (id, date) => app.run(`eventOccursOn(calFindEvent('${id}'), parseLocalDate('${date}'))`);
+    test('Calendar: moving a one-off event changes its day and times', () => {
+        app.load(base());
+        app.run("calMoveOccurrence('one', '2026-12-08', '2026-12-10', 7*60, 8*60+30)");
+        const e = ev('one');
+        eq([e.date, e.startTime, e.endTime].join(' '), '2026-12-10 07:00 08:30');
+    });
+    test('Calendar: moving one week of a repeating event only changes that week', () => {
+        app.load(base());
+        const id = app.run("calMoveOccurrence('rep', '2026-12-08', '2026-12-09', 18*60, 24*60)");
+        ok(!on('rep', '2026-12-08'), 'skipped this week');
+        ok(on('rep', '2026-12-15') && on('rep', '2026-12-01'), 'other weeks kept');
+        const e = ev(id);
+        eq([e.date, e.startTime, e.endTime, e.recurrence].join(' '), '2026-12-09 18:00 24:00 none');
+    });
+    test('Calendar: a copy leaves the original where it was', () => {
+        app.load(base());
+        const id = app.run("calMoveOccurrence('rep', '2026-12-08', '2026-12-12', 10*60, 16*60, true)");
+        ok(on('rep', '2026-12-08'), 'original still there');
+        eq(ev(id).title, 'Cinema');
+        eq(app.run('appData.events.length'), 3);
+    });
+    test('Calendar: copy and paste keeps the length', () => {
+        app.load(base());
+        app.run("calCopy('one', '2026-12-08')");
+        const id = app.run("calPaste('2026-12-11', 12*60)");
+        const e = ev(id);
+        eq([e.date, e.startTime, e.endTime, e.title].join(' '), '2026-12-11 12:00 13:00 Gym');
+    });
+    test('Calendar: copy week to next skips repeating events and doubles', () => {
+        app.load(base());
+        eq(app.run('calCopyWeekToNext()'), 1);
+        ok(app.run("appData.events.some(e => e.title === 'Gym' && e.date === '2026-12-15')"));
+        eq(app.run("calCopyWeekToNext(getWeekStart(0))"), 0, 'already there');
+    });
+    test('Calendar: resize keeps at least 15 minutes, and undo puts it back', () => {
+        app.load(base());
+        app.run("calMoveOccurrence('one', '2026-12-08', '2026-12-08', 6*60, 6*60)");
+        eq(ev('one').endTime, '06:15');
+        app.run('calUndo()');
+        eq(ev('one').endTime, '07:00');
+    });
+    test('Calendar: delete this week only, or the whole series', () => {
+        app.load(base());
+        app.run("calDeleteOccurrence('rep', '2026-12-08')");
+        ok(!on('rep', '2026-12-08') && on('rep', '2026-12-15'));
+        app.run("calDeleteOccurrence('rep', '2026-12-15', true)");
+        ok(!ev('rep'));
+    });
+    test('Calendar: skipped weeks survive save and load', () => {
+        const raw = base(); raw.events[1].skip = ['2026-12-08'];
+        app.load(raw);
+        ok(!on('rep', '2026-12-08'));
+    });
+}
+
 // ---------- fake page ----------
 function makeApp(nowIso, fetchImpl) {
     const RealDate = Date;
@@ -1692,6 +1757,7 @@ module.exports.pending = Promise.all([module.exports.pending, autosaveChecks]);
 // ---------- report ----------
 splitPartnerTests();
 payRiseTests();
+calendarTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

@@ -476,37 +476,22 @@
     <!-- TAB: CALENDAR -->
     <div class="tab-content" id="tab-calendar">
         <div class="card">
-            <div class="card-header">
-                <div class="card-title">Add Event</div>
-            </div>
-            <div class="form-row">
-                <input type="text" id="eventTitle" placeholder="Title" style="flex:2;" />
-                <input type="date" id="eventDate" />
-                <input type="time" id="eventStart" value="09:00" />
-                <input type="time" id="eventEnd" value="10:00" />
-            </div>
-            <div class="form-row">
-                <input type="text" id="eventDetails" placeholder="Details (optional)" style="flex:2;" />
-                <select id="eventRecurrence">
-                    <option value="none">Does not repeat</option>
-                    <option value="weekly">Repeats weekly</option>
-                    <option value="fortnightly">Repeats fortnightly</option>
-                    <option value="monthly">Repeats monthly</option>
-                    <option value="yearly">Repeats yearly</option>
-                </select>
-                <input type="date" id="eventRecurrenceEnd" placeholder="Repeat until (optional)" title="Repeat until (optional)" />
-                <button class="btn btn-success" onclick="addEvent()">+ Add Event</button>
-            </div>
-        </div>
-        <div class="card">
-            <div class="card-header">
+            <div class="card-header cal-header">
                 <div class="card-title" id="calendarWeekLabel">This Week</div>
-                <div style="display:flex;gap:8px;">
-                    <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(-1)">&larr; Prev</button>
-                    <button class="btn btn-outline btn-sm" onclick="calendarGoToday()">Today</button>
-                    <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(1)">Next &rarr;</button>
+                <div class="cal-toolbar">
+                    <button class="btn btn-primary btn-sm" onclick="calQuickAdd()">+ Event</button>
+                    <button class="btn btn-outline btn-sm" id="calPasteBtn" onclick="calPaste()" style="display:none;">Paste</button>
+                    <button class="btn btn-outline btn-sm" onclick="calCopyWeekToNext()" title="Copy this week's one-off events into next week">Copy week to next</button>
+                    <button class="btn btn-outline btn-sm" id="calUndoBtn" onclick="calUndo()" title="Ctrl+Z">Undo</button>
+                    <span class="cal-nav">
+                        <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(-1)">&larr;</button>
+                        <button class="btn btn-outline btn-sm" onclick="calendarGoToday()">Today</button>
+                        <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(1)">&rarr;</button>
+                    </span>
                 </div>
             </div>
+            <div class="cal-hint cal-hint-desktop">Drag to add · drag to move · drag edges to resize · Alt+drag or Ctrl+C / Ctrl+V to copy</div>
+            <div class="cal-hint cal-hint-touch">Hold then drag to add or move · drag edges to resize · tap to edit</div>
             <div id="calendarGrid" class="calendar-wrap"></div>
         </div>
         <div class="card">

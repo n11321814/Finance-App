@@ -1987,3 +1987,47 @@ button.shop-sec-head { cursor: pointer; }
 .pay-rise-add summary::-webkit-details-marker { display: none; }
 .pay-rise-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .pay-rise-form input { flex: 1 1 90px; min-width: 0; }
+
+/* ================================================================
+   CALENDAR - drag to add, move and resize
+   ================================================================ */
+.cal-header { flex-wrap: wrap; gap: 8px; }
+.cal-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cal-nav { display: inline-flex; gap: 4px; margin-left: 6px; }
+.cal-hint { font-size: 11px; color: var(--text-muted); margin: -4px 0 10px; }
+.cal-hint-touch { display: none; }
+@media (hover: none) { .cal-hint-desktop { display: none; } .cal-hint-touch { display: block; } }
+
+.calendar-day-col { cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.calendar-event { cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.calendar-event:hover { transform: none; }
+.calendar-event.selected { outline: 2px solid var(--text-primary); outline-offset: 1px; z-index: 6; }
+.calendar-event.dragging { z-index: 20; opacity: 0.9; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); cursor: grabbing; transition: none; }
+.calendar-event.ghost { background: rgba(0, 217, 163, 0.35); border: 1px dashed var(--mint); color: var(--ink); left: 2px; width: calc(100% - 4px); z-index: 19; pointer-events: none; }
+.calendar-event .ev-repeat { font-weight: 400; opacity: 0.7; }
+.ev-resize { position: absolute; left: 0; right: 0; height: 7px; cursor: ns-resize; z-index: 2; }
+.ev-resize.top { top: -2px; }
+.ev-resize.bottom { bottom: -2px; }
+.calendar-event.selected .ev-resize::after,
+.calendar-event:hover .ev-resize::after {
+    content: ''; position: absolute; left: 50%; width: 18px; height: 3px; margin-left: -9px;
+    border-radius: 2px; background: rgba(0, 0, 0, 0.35); top: 2px;
+}
+@media (hover: none) { .ev-resize { height: 14px; } .ev-resize.top { top: -5px; } .ev-resize.bottom { bottom: -5px; } }
+.cal-target { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--c-cyan); pointer-events: none; opacity: 0.7; }
+body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; }
+
+.cal-editor {
+    display: none; position: fixed; z-index: 1000; width: 300px; box-sizing: border-box;
+    background: var(--surface-2, var(--surface)); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    padding: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+.cal-editor input, .cal-editor select { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+.cal-editor #calEdTitle { font-size: 15px; font-weight: 600; }
+.cal-ed-row { display: flex; gap: 6px; align-items: center; }
+.cal-ed-row > span { font-size: 11px; color: var(--text-muted); margin-bottom: 8px; }
+.cal-ed-row input, .cal-ed-row select { flex: 1; min-width: 0; }
+.cal-ed-note { font-size: 11px; color: var(--text-muted); margin: -2px 0 8px; }
+.cal-ed-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.cal-ed-actions .cal-del { color: var(--red); }
+.cal-editor.sheet { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: 100%; border-radius: 14px 14px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
