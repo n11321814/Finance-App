@@ -93,6 +93,71 @@ function splitPartnerTests() {
     });
 }
 
+
+// ---------- pay rises ----------
+function payRiseTests() {
+    const app = makeApp('2026-10-29T09:00:00+10:00');
+    const withRise = (rises) => { const raw = sampleData(); raw.payRises = rises; return raw; };
+    const weekPay = (date, job) => app.run(`(() => { const w = appData.income.find(x => x.date === '${date}'); return w.shifts.filter(s => s.job === ${job}).reduce((t, s) => t + shiftPay(s, w.date), 0); })()`);
+    test('Pay rise: earlier weeks keep the old rate, the week it starts in uses the new one', () => {
+        app.load(withRise([{ job: 2, from: '2026-09-01', rate: 30, phRate: 60 }]));   // a Tuesday
+        eq(weekPay('2026-08-20', 2), 250, 'week before');
+        eq(weekPay('2026-08-27', 2), 300, 'week Thu 27 Aug - Wed 2 Sep contains 1 Sep');
+        eq(weekPay('2026-10-22', 2), 300, 'later week');
+        eq(weekPay('2026-10-22', 1), 240, 'other job unchanged');
+    });
+    test('Pay rise: total income adds old and new rates', () => {
+        app.load(sampleData());
+        const before = app.run('getTotalIncome()');
+        app.load(withRise([{ job: 2, from: '2026-09-01', rate: 30, phRate: 60 }]));
+        // Weeks from 27 Aug to 22 Oct = 9 weeks x 10h x $5 more
+        near(app.run('getTotalIncome()') - before, 9 * 10 * 5, 0.001);
+    });
+    test('Pay rise: PH shifts use the new PH rate', () => {
+        const raw = withRise([{ job: 1, from: '2026-10-01', rate: 32, phRate: 66 }]);
+        raw.income.find(w => w.date === '2026-10-08').shifts[0].ph = true;
+        raw.income.find(w => w.date === '2026-09-24').shifts[0].ph = true;
+        app.load(raw);
+        eq(weekPay('2026-10-08', 1), 8 * 66);
+        eq(weekPay('2026-09-24', 1), 8 * 60, 'before the rise');
+    });
+    test('Pay rise: a future rise lifts only the weeks after it in the projection', () => {
+        app.load(sampleData());
+        const before = app.run('getPayEvents().filter(e => !e.actual && e.jobId === 2)');
+        app.load(withRise([{ job: 2, from: '2027-01-07', rate: 27.5, phRate: 55 }]));
+        const after = app.run('getPayEvents().filter(e => !e.actual && e.jobId === 2)');
+        eq(after.length, before.length);
+        after.forEach((e, i) => {
+            const ratio = e.weekStart >= '2027-01-07' ? 1.1 : 1;
+            near(e.amount, before[i].amount * ratio, 0.001, e.weekStart);
+        });
+    });
+    test('Pay rise: expected hours (Theiss) use the rate for each week', () => {
+        app.load(withRise([{ job: 3, from: '2026-12-10', rate: 40, phRate: 80 }]));
+        const ev = app.run('getPayEvents().filter(e => e.jobId === 3)');
+        const at = d => ev.find(e => e.weekStart === d).amount;
+        near(at('2026-12-03'), 38 * 35, 0.001); near(at('2026-12-10'), 38 * 40, 0.001);
+    });
+    test('Pay rise: latest one wins, and rises are kept in the new year', () => {
+        app.load(withRise([{ job: 2, from: '2026-09-01', rate: 30, phRate: 60 }, { job: 2, from: '2026-10-01', rate: 33, phRate: 66 }]));
+        eq(app.run("jobRate(2, '2026-10-22')"), 33);
+        eq(app.run("jobRate(2, '2026-09-10')"), 30);
+        eq(app.run("jobRate(2, '2026-08-13')"), 25);
+        eq(app.run("buildNewYearData(appData, 2027).payRises.length"), 2);
+    });
+    test('Pay rise: added from the form and removed again', () => {
+        app.load(sampleData());
+        app.el('riseFrom2').value = '2026-10-15'; app.el('riseRate2').value = '28'; app.el('risePh2').value = '56';
+        app.run('addPayRise(2)');
+        eq(app.run('appData.payRises.length'), 1);
+        eq(weekPay('2026-10-15', 2), 280);
+        ok(/From 15 Oct 2026/.test(app.el('payRisesJob2').innerHTML), 'listed');
+        eq(app.el('rateLabelJob2').textContent, 'Before rises');
+        app.run(`deletePayRise(appData.payRises[0].id)`);
+        eq(weekPay('2026-10-15', 2), 250);
+    });
+}
+
 // ---------- fake page ----------
 function makeApp(nowIso, fetchImpl) {
     const RealDate = Date;
@@ -1626,6 +1691,7 @@ module.exports.pending = Promise.all([module.exports.pending, autosaveChecks]);
 
 // ---------- report ----------
 splitPartnerTests();
+payRiseTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

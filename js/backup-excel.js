@@ -38,7 +38,7 @@ function buildFinanceWorkbook(Excel, data) {
     // Summary
     const sum = sheet('Summary', [['Item', 34], ['Value', 18]]);
     const totalExpenses = (data.expenses || []).filter(e => !e.excludeFromTotals).reduce((t, e) => t + myAmount(e), 0);
-    const income = (data.income || []).reduce((t, w) => t + (w.shifts || []).reduce((s, sh) => s + shiftPay(sh), 0), 0);
+    const income = (data.income || []).reduce((t, w) => t + (w.shifts || []).reduce((s, sh) => s + shiftPay(sh, w.date, data), 0), 0);
     const assets = typeof getTotalAssets === 'function' ? getTotalAssets() : 0;
     const liabilities = (data.liabilities || []).reduce((t, l) => t + (l.value || 0), 0);
     [
@@ -61,9 +61,14 @@ function buildFinanceWorkbook(Excel, data) {
     // Income: one row per shift
     const inc = sheet('Income', [['Week starting', 14, 'd mmm yyyy'], ['Job', 12], ['Hours', 8, '0.0#'], ['Public holiday', 14], ['Rate', 10, money], ['Pay', 12, money]]);
     (data.income || []).slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(w => (w.shifts || []).forEach(sh => {
-        const rate = (sh.ph ? data.phRates?.['job' + sh.job] : data.rates?.['job' + sh.job]) || 0;
-        put(inc, [date(w.date), jobName(sh.job), sh.hours || 0, sh.ph ? 'Yes' : '', rate, shiftPay(sh)]);
+        const rate = jobRate(sh.job, w.date, sh.ph, data);
+        put(inc, [date(w.date), jobName(sh.job), sh.hours || 0, sh.ph ? 'Yes' : '', rate, shiftPay(sh, w.date, data)]);
     }));
+
+    // Pay rises
+    const pr = sheet('Pay rises', [['From', 14, 'd mmm yyyy'], ['Job', 12], ['Rate', 10, money], ['PH rate', 10, money]]);
+    (data.payRises || []).slice().sort((a, b) => a.from.localeCompare(b.from)).forEach(r =>
+        put(pr, [date(r.from), jobName(r.job), r.rate || 0, r.phRate || 0]));
 
     // Expenses
     const exp = sheet('Expenses', [['Date', 14, 'd mmm yyyy'], ['Category', 18], ['Description', 34], ['Amount', 12, money], ['Deductible', 11], ['Excluded from totals', 18], ['Split', 8], ['Your share', 12, money]]);

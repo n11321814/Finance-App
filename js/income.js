@@ -65,11 +65,28 @@ function isJobActiveInWeek(jobId, weekStart) {
 // RATES (including public holiday rates)
 // ================================================================
 
-// Pay for a single shift, using the PH rate when the shift is flagged.
-// Shared by income.js, stats.js and budgets.js.
-function shiftPay(s) {
-    const job = 'job' + s.job;
-    return ((s.ph ? appData.phRates?.[job] : appData.rates?.[job]) || 0) * s.hours;
+// The rate for a job in a given week (Thursday start). A pay rise counts
+// from the week its start date falls in. No week given = this week.
+function jobRate(jobId, weekStart, ph, data = appData) {
+    const key = 'job' + jobId;
+    let rate = (ph ? data.phRates?.[key] : data.rates?.[key]) || 0;
+    const thursday = weekStart === undefined ? getThursdayThisWeek()
+        : typeof weekStart === 'string' ? parseLocalDate(weekStart) : weekStart;
+    const weekEnd = toLocalISODate(new Date(thursday.getFullYear(), thursday.getMonth(), thursday.getDate() + 6));
+    let latest = '';
+    (data.payRises || []).forEach(r => {
+        if (Number(r.job) === Number(jobId) && r.from <= weekEnd && r.from >= latest) {
+            latest = r.from;
+            rate = (ph ? r.phRate : r.rate) || 0;
+        }
+    });
+    return rate;
+}
+
+// Pay for a single shift in the week it was worked, using the PH rate
+// when the shift is flagged. Shared by income.js, stats.js and budgets.js.
+function shiftPay(s, weekStart, data = appData) {
+    return jobRate(s.job, weekStart, s.ph, data) * (s.hours || 0);
 }
 
 // Logged hours and pay for one job, averaged over the finished logged
@@ -78,20 +95,25 @@ function shiftPay(s) {
 function getJobAverages(jobId) {
     const thisWeek = toLocalISODate(getThursdayThisWeek());
     const weeks = (appData.income || []).filter(w => w.date < thisWeek && isJobActiveInWeek(jobId, w.date));
-    let hours = 0, pay = 0;
+    let hours = 0, phHours = 0, pay = 0;
     weeks.forEach(w => (w.shifts || []).forEach(sh => {
-        if (sh.job === jobId) { hours += sh.hours; pay += shiftPay(sh); }
+        if (sh.job !== jobId) return;
+        hours += sh.hours;
+        if (sh.ph) phHours += sh.hours;
+        pay += shiftPay(sh, w.date);
     }));
     const n = Math.max(1, weeks.length);
-    return { weeklyHours: hours / n, weeklyPay: pay / n, weeksLogged: weeks.length };
+    return { weeklyHours: hours / n, weeklyPhHours: phHours / n, weeklyPay: pay / n, weeksLogged: weeks.length };
 }
 
-// Expected pay for one job in a future week: the expected hours at the
-// base rate when they're set, otherwise the job's logged weekly average.
-function expectedWeeklyPay(jobId) {
+// Expected pay for one job in a future week: the expected hours when
+// they're set, otherwise the job's logged average hours, at the rates
+// for that week (so a pay rise lifts the weeks after it).
+function expectedWeeklyPay(jobId, weekStart, avg = getJobAverages(jobId)) {
     const expectedHours = getJobSettings(jobId).expectedWeeklyHours || 0;
-    if (expectedHours > 0) return expectedHours * (appData.rates?.['job' + jobId] || 0);
-    return getJobAverages(jobId).weeklyPay;
+    if (expectedHours > 0) return expectedHours * jobRate(jobId, weekStart, false);
+    return (avg.weeklyHours - avg.weeklyPhHours) * jobRate(jobId, weekStart, false)
+        + avg.weeklyPhHours * jobRate(jobId, weekStart, true);
 }
 
 // Share of a week's working days (Mon-Fri) that fall inside the job's
@@ -155,22 +177,22 @@ function getPayEvents() {
     const loggedJobWeeks = new Set();
     (appData.income || []).forEach(w => {
         const byJob = {};
-        (w.shifts || []).forEach(sh => { byJob[sh.job] = (byJob[sh.job] || 0) + shiftPay(sh); });
+        (w.shifts || []).forEach(sh => { byJob[sh.job] = (byJob[sh.job] || 0) + shiftPay(sh, w.date); });
         Object.entries(byJob).forEach(([job, amount]) => {
             loggedJobWeeks.add(`${w.date}|${job}`);
             events.push({ jobId: Number(job), weekStart: w.date, payDate: getPayDate(Number(job), w.date), amount, actual: true });
         });
     });
 
-    const expected = {};
-    JOBS.forEach(job => { expected[job.id] = expectedWeeklyPay(job.id); });
+    const averages = {};
+    JOBS.forEach(job => { averages[job.id] = getJobAverages(job.id); });
     const thisWeek = getThursdayThisWeek();
     getFYThursdays().forEach(thursday => {
         if (thursday < thisWeek) return;
         const weekKey = toLocalISODate(thursday);
         JOBS.forEach(job => {
             if (loggedJobWeeks.has(`${weekKey}|${job.id}`)) return;
-            const amount = expected[job.id] * jobWeekFraction(job.id, thursday);
+            const amount = expectedWeeklyPay(job.id, thursday, averages[job.id]) * jobWeekFraction(job.id, thursday);
             if (amount > 0) {
                 events.push({ jobId: job.id, weekStart: toLocalISODate(thursday), payDate: getPayDate(job.id, thursday), amount, actual: false });
             }
@@ -210,6 +232,7 @@ function renderRates() {
         document.getElementById('phRateJob' + job.id).value = appData.phRates?.[key] || 0;
         document.getElementById(key + 'Hours').textContent = avg.weeklyHours.toFixed(1);
         document.getElementById(key + 'Projected').textContent = '$' + (projection.byJob[job.id] || 0).toFixed(0);
+        renderPayRises(job.id);
         if (job.fixedPay) {
             document.getElementById(key + 'PayNote').textContent = 'Paid weekly on the Wednesday that ends each week.';
             return;
@@ -229,6 +252,54 @@ function renderRates() {
     document.getElementById('job3EndNote').textContent = theiss.endDate
         ? ''
         : 'No end date set, so it is projected through to 30 June.';
+}
+
+// ================================================================
+// PAY RISES - each one has a start date. The week it starts in and
+// every week after use the new rates, earlier weeks keep the old ones.
+// ================================================================
+
+function renderPayRises(jobId) {
+    const box = document.getElementById('payRisesJob' + jobId);
+    if (!box) return;
+    const fmt = n => '$' + (n || 0).toFixed(2);
+    const day = s => parseLocalDate(s).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+    const rises = (appData.payRises || []).filter(r => r.job === jobId).sort((a, b) => a.from.localeCompare(b.from));
+    const label = document.getElementById('rateLabelJob' + jobId);
+    if (label) label.textContent = rises.length ? 'Before rises' : '';
+    const today = toLocalISODate(new Date());
+    box.innerHTML = rises.map(r => `
+        <div class="pay-rise-row${r.from > today ? ' future' : ''}">
+            <span>From ${day(r.from)}</span>
+            <span class="private">${fmt(r.rate)} · PH ${fmt(r.phRate)}</span>
+            <button class="delete-btn" onclick="deletePayRise('${escapeHtml(r.id)}')" title="Remove">✕</button>
+        </div>`).join('') + `
+        <details class="pay-rise-add">
+            <summary>+ Pay rise</summary>
+            <div class="pay-rise-form">
+                <input type="date" id="riseFrom${jobId}" title="Starts from" />
+                <input type="number" step="0.01" id="riseRate${jobId}" placeholder="Rate" />
+                <input type="number" step="0.01" id="risePh${jobId}" placeholder="PH rate" />
+                <button class="btn btn-primary btn-sm" onclick="addPayRise(${jobId})">Add</button>
+            </div>
+        </details>`;
+}
+
+function addPayRise(jobId) {
+    const from = document.getElementById('riseFrom' + jobId).value;
+    const rate = parseFloat(document.getElementById('riseRate' + jobId).value);
+    const phRate = parseFloat(document.getElementById('risePh' + jobId).value);
+    if (!from) return alert('Pick the date it starts');
+    if (!(rate > 0)) return alert('Enter the new rate');
+    if (!(phRate > 0)) return alert('Enter the new PH rate');
+    appData.payRises = (appData.payRises || []).filter(r => !(r.job === jobId && r.from === from));
+    appData.payRises.push({ id: genId(), job: jobId, from, rate, phRate });
+    updateUI();
+}
+
+function deletePayRise(id) {
+    appData.payRises = (appData.payRises || []).filter(r => r.id !== id);
+    updateUI();
 }
 
 function updateRates() {
@@ -494,7 +565,7 @@ function renderIncome() {
             .filter(({ job, jobShifts }) => jobShifts.length > 0 || isJobActiveInWeek(job.id, w.date));
 
         const jobColHtml = ({ job, jobShifts, hours }) => {
-            const phRate = appData.phRates?.['job' + job.id] || 0;
+            const phRate = jobRate(job.id, w.date, true);
             const shiftsHtml = jobShifts.map((s, si) => shiftChipHtml(s, originalIdx, si, job.chipClass)).join('');
             return `
             <div class="shift-job-col">

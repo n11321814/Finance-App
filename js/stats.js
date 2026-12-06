@@ -35,7 +35,7 @@ function updateStats() {
         const numIncomeWeeks = Math.max(1, incomeWeeks.length);
         let totalIncome = 0;
         incomeWeeks.forEach(week => {
-            (week.shifts || []).forEach(s => { totalIncome += shiftPay(s); });
+            (week.shifts || []).forEach(s => { totalIncome += shiftPay(s, week.date); });
         });
 
         const avgWeeklyIncome = totalIncome / numIncomeWeeks;

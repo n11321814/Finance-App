@@ -163,11 +163,13 @@
             <div style="display:flex; gap:16px; flex-wrap:wrap;">
                 <div class="rate-card">
                     <div class="rate-label">Avanale (Job 1)</div>
+                    <div class="rate-sub-label" id="rateLabelJob1"></div>
                     <input class="rate-input" id="rateJob1" type="number" step="0.01" onchange="updateRates()" />
                     <div class="ph-rate-row">
                         <label>PH rate</label>
                         <input class="rate-input" id="phRateJob1" type="number" step="0.01" onchange="updateRates()" style="color:var(--amber);" />
                     </div>
+                    <div class="pay-rises" id="payRisesJob1"></div>
                     <div class="rate-stats" id="job1PayNote" style="color:var(--text-muted);"></div>
                     <div class="rate-stats">
                         Avg hours: <strong id="job1Hours">0</strong> ·
@@ -176,11 +178,13 @@
                 </div>
                 <div class="rate-card">
                     <div class="rate-label">Cinema (Job 2)</div>
+                    <div class="rate-sub-label" id="rateLabelJob2"></div>
                     <input class="rate-input" id="rateJob2" type="number" step="0.01" onchange="updateRates()" />
                     <div class="ph-rate-row">
                         <label>PH rate</label>
                         <input class="rate-input" id="phRateJob2" type="number" step="0.01" onchange="updateRates()" style="color:var(--amber);" />
                     </div>
+                    <div class="pay-rises" id="payRisesJob2"></div>
                     <div class="rate-stats" id="job2PayNote" style="color:var(--text-muted);"></div>
                     <div class="rate-stats">
                         Avg hours: <strong id="job2Hours">0</strong> ·
@@ -189,6 +193,7 @@
                 </div>
                 <div class="rate-card">
                     <div class="rate-label">Theiss (Job 3)</div>
+                    <div class="rate-sub-label" id="rateLabelJob3"></div>
                     <input class="rate-input" id="rateJob3" type="number" step="0.01" onchange="updateRates()" />
                     <div class="ph-rate-row">
                         <label>PH rate</label>
@@ -209,6 +214,7 @@
                         <label>A recent payday</label>
                         <input class="rate-input" id="job3PayAnchor" type="date" onchange="updateRates()" title="Only needed for fortnightly pay, to line up the cycle" />
                     </div>
+                    <div class="pay-rises" id="payRisesJob3"></div>
                     <div class="rate-stats" id="job3PayNote" style="color:var(--text-muted);"></div>
                     <div class="ph-rate-row">
                         <label>Starts</label>

@@ -124,6 +124,9 @@ const DEFAULT_DATA = {
     },
     rates: { job1: 0, job2: 0, job3: 0 },
     phRates: { job1: 0, job2: 0, job3: 0 },
+    // Pay rises: { id, job: 1, from: 'YYYY-MM-DD', rate, phRate }. The week
+    // containing `from` and every week after use the new rates.
+    payRises: [],
     // Per-job projection settings. Blank dates = no limit; expected hours
     // of 0 = project from that job's logged average instead. Pay cycle
     // (Theiss only - Avanale and Cinema are fixed, see JOBS): paid
@@ -196,7 +199,7 @@ function getWeeksLogged() {
 // Gross pay across all logged weeks (or a given subset), PH rates included.
 // Every screen should use this rather than hours x base rate.
 function getTotalIncome(weeks = appData.income || []) {
-    return weeks.reduce((sum, w) => sum + (w.shifts || []).reduce((s, sh) => s + shiftPay(sh), 0), 0);
+    return weeks.reduce((sum, w) => sum + (w.shifts || []).reduce((s, sh) => s + shiftPay(sh, w.date), 0), 0);
 }
 
 // Sum of budgets for categories that currently exist - ignores budget
@@ -475,6 +478,7 @@ function buildNewYearData(old, newYear) {
         budgets: copy(old.budgets),
         rates: copy(old.rates),
         phRates: copy(old.phRates),
+        payRises: copy(old.payRises || []),
         jobSettings: copy(old.jobSettings),
         loan: copy(old.loan),
         taxBrackets: copy(old.taxBrackets),
@@ -569,6 +573,9 @@ function normalizeAppData(rawData) {
         split: !!e.split,
         myShare: e.split && e.myShare !== null && e.myShare !== undefined && e.myShare !== '' ? toNumber(e.myShare) : null
     }));
+    normalized.payRises = (Array.isArray(normalized.payRises) ? normalized.payRises : [])
+        .filter(r => r && r.from && /^\d{4}-\d{2}-\d{2}$/.test(String(r.from)))
+        .map(r => ({ id: r.id || genId(), job: Number(r.job) || 1, from: String(r.from), rate: toNumber(r.rate), phRate: toNumber(r.phRate) }));
     normalized.partnerPayments = (normalized.partnerPayments || [])
         .filter(p => p && p.date)
         .map(p => ({ id: p.id || genId(), date: String(p.date), amount: toNumber(p.amount) }));

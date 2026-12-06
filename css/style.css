@@ -1974,3 +1974,16 @@ button.shop-sec-head { cursor: pointer; }
 .split-share-input { width: 72px; }
 .split-btn { font-size: 12px; padding: 2px 6px; }
 .split-btn.on { border-color: var(--c-cyan, var(--text-primary)); color: var(--c-cyan, var(--text-primary)); }
+
+/* Pay rises on the Income tab rate cards */
+.rate-sub-label { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); min-height: 0; }
+.rate-sub-label:empty { display: none; }
+.pay-rises { margin-top: 8px; font-size: 12px; }
+.pay-rise-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.pay-rise-row span:first-child { color: var(--text-muted); flex: 1; }
+.pay-rise-row span.private { color: var(--c-cyan); font-weight: 600; }
+.pay-rise-row.future span:first-child::after { content: ' (upcoming)'; }
+.pay-rise-add summary { cursor: pointer; color: var(--c-cyan); padding: 6px 0 2px; list-style: none; }
+.pay-rise-add summary::-webkit-details-marker { display: none; }
+.pay-rise-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pay-rise-form input { flex: 1 1 90px; min-width: 0; }
