@@ -3,53 +3,127 @@
 // ================================================================
 
 // ================================================================
-// TAX SUMMARY
+// TAX PAGE - headline figures, how the tax is worked out, deductions,
+// shares sold. The full end-of-year report (summary.js) is print only.
 // ================================================================
 
-function renderTaxSummary() {
-    const container = document.getElementById('taxSummary');
-    const projectedIncome = getFYIncomeProjection().annual;
-    const deductibleTotal = getFYDeductibleTotal();
-    const taxableIncome = Math.max(0, projectedIncome - deductibleTotal);
-    const taxResult = calculateTax(taxableIncome);
-    const effectiveRate = projectedIncome > 0 ? (taxResult.total / projectedIncome * 100) : 0;
-    const afterTax = projectedIncome - taxResult.total;
-
-    container.innerHTML = `
-        <div class="tax-item">
-            <div class="label">Gross Income</div>
-            <div class="value">$${projectedIncome.toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Deductible Expenses</div>
-            <div class="value" style="color:var(--green);">$${deductibleTotal.toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Taxable Income</div>
-            <div class="value">$${taxableIncome.toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Estimated Tax + Medicare</div>
-            <div class="value" style="color:var(--red);">$${taxResult.total.toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Effective Tax Rate</div>
-            <div class="value" style="color:var(--amber);">${effectiveRate.toFixed(1)}%</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">After-Tax Income</div>
-            <div class="value" style="color:var(--green);">$${afterTax.toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Tax Per Week</div>
-            <div class="value" style="color:var(--purple);">$${(taxResult.total / 52).toFixed(0)}</div>
-        </div>
-        <div class="tax-item">
-            <div class="label">Take-Home Per Week</div>
-            <div class="value" style="color:var(--blue);">$${(afterTax / 52).toFixed(0)}</div>
-        </div>
-    `;
+// All the tax figures for this financial year in one place
+function getTaxPicture() {
+    const projection = getFYIncomeProjection();
+    const income = projection.annual;
+    const deductions = getFYDeductibleTotal();
+    const cgt = getFYCapitalGains();
+    const taxable = Math.max(0, income - deductions + cgt.netCapitalGain);
+    const tax = calculateTax(taxable);
+    // Take-home pay is worked out on pay alone (share gains aside)
+    const payTax = cgt.netCapitalGain ? calculateTax(Math.max(0, income - deductions)).total : tax.total;
+    const takeHome = income - payTax;
+    return {
+        income, paid: projection.actualToDate, expected: projection.projectedRemaining,
+        deductions, cgt, taxable, tax, takeHome,
+        effectiveRate: income + cgt.netCapitalGain > 0 ? tax.total / (income + cgt.netCapitalGain) : 0,
+        yearOver: new Date() > FY_END
+    };
 }
+
+function renderTaxPage() {
+    const el = document.getElementById('taxPage');
+    if (!el) return;
+    const t = getTaxPicture();
+    const $ = n => (n < 0 ? '-$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-AU');
+    const fy = `${FY_START.getFullYear()}–${String(FY_END.getFullYear()).slice(-2)}`;
+    const kpi = (label, value, sub, cls = '') => `
+        <div class="tax-kpi ${cls}">
+            <div class="label">${label}</div>
+            <div class="value private">${value}</div>
+            <div class="sub private">${sub}</div>
+        </div>`;
+
+    // How it's worked out
+    const row = (label, value, cls = '') => `<tr class="${cls}"><td>${label}</td><td class="private">${value}</td></tr>`;
+    const range = b => b.max === Infinity ? `over ${$(b.min - 1)}` : `${$(b.min)} – ${$(b.max)}`;
+    const brackets = t.tax.breakdown.filter(x => x.amount > 0).map(({ bracket, taxable, amount }) =>
+        row(`${(bracket.rate * 100).toFixed(bracket.rate * 100 % 1 ? 1 : 0)}% on ${range(bracket)} <span class="tax-dim">(${$(taxable)})</span>`, $(amount), 'indent')).join('');
+    const workings = `
+        <table class="tax-workings">
+            <tbody>
+                ${t.yearOver ? row('Pay', $(t.income)) : row('Pay so far', $(t.paid)) + row('Still expected to 30 June', $(t.expected))}
+                ${t.deductions ? row('Less deductions', '-' + $(t.deductions)) : ''}
+                ${t.cgt.netCapitalGain ? row('Plus share gains', $(t.cgt.netCapitalGain)) : ''}
+                ${row('Taxable income', $(t.taxable), 'total')}
+                ${brackets || row('No tax below the tax-free threshold', '$0', 'indent')}
+                ${t.tax.lito ? row('Less low income offset', '-' + $(t.tax.lito), 'indent') : ''}
+                ${row('Medicare levy', $(t.tax.medicare), 'indent')}
+                ${row('Total tax', $(t.tax.total), 'total')}
+            </tbody>
+        </table>`;
+
+    // Deductions by category, with the items folded away
+    const dedItems = (appData.expenses || []).filter(e => e.deductible && isInFY(e.date))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const byCat = sumExpensesByCategory(dedItems);
+    const deductionsHtml = dedItems.length ? `
+        <table class="tax-workings">
+            <tbody>
+                ${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => row(escapeHtml(c), $(v))).join('')}
+                ${row('Total', $(t.deductions), 'total')}
+            </tbody>
+        </table>
+        <details class="tax-items">
+            <summary>${dedItems.length} item${dedItems.length === 1 ? '' : 's'}</summary>
+            ${dedItems.map(e => `
+                <div class="tax-item-row">
+                    <span class="tax-dim">${escapeHtml(e.date || '')}</span>
+                    <span>${escapeHtml(e.description || e.category || 'Expense')}</span>
+                    <span class="private">$${myAmount(e).toFixed(2)}</span>
+                </div>`).join('')}
+        </details>`
+        : '<div class="tax-empty">Tick Deductible when adding an expense and it shows here.</div>';
+
+    const cgt = t.cgt;
+    const sharesHtml = cgt.sales.length ? `
+        <div class="card">
+            <div class="card-header"><div class="card-title">Shares Sold</div><span class="tax-card-total private">${$(cgt.netCapitalGain)} taxable</span></div>
+            <table class="tax-workings"><tbody>
+                ${cgt.sales.map(({ lot, result }) => row(`${escapeHtml(lot.symbol)} <span class="tax-dim">${escapeHtml(lot.sold.date)}${result.heldDays > 365 ? ' · 50% discount' : ''}</span>`, $(result.gainAud))).join('')}
+            </tbody></table>
+            ${cgt.lossCarriedForward ? `<div class="tax-empty">Loss carried forward: <span class="private">${$(cgt.lossCarriedForward)}</span></div>` : ''}
+            ${cgt.unpriced ? `<div class="tax-empty">${cgt.unpriced} sale(s) missing a purchase price, not counted</div>` : ''}
+        </div>` : '';
+
+    el.innerHTML = `
+        <div class="tax-head">
+            <div>
+                <div class="tax-title">${fy} tax estimate</div>
+                <div class="tax-dim">${t.yearOver ? 'Full year' : 'Pay so far plus what’s expected to 30 June'}</div>
+            </div>
+            <button class="btn btn-outline btn-sm" onclick="printEoySummary()">Print year summary</button>
+        </div>
+        <div class="tax-kpis">
+            ${kpi('Income', $(t.income), t.yearOver ? 'this year' : `${$(t.paid)} paid so far`)}
+            ${kpi('Taxable income', $(t.taxable), t.deductions ? `after ${$(t.deductions)} deductions` : 'no deductions yet')}
+            ${kpi('Estimated tax', $(t.tax.total), `${(t.effectiveRate * 100).toFixed(1)}% of income`, 'tax')}
+            ${kpi('Take-home', $(t.takeHome / 52) + '<span class="per">/wk</span>', `${$(t.takeHome / 12)}/mo · ${$(t.takeHome)}/yr`, 'home')}
+        </div>
+        <div class="grid-2 tax-cards">
+            <div class="card">
+                <div class="card-header"><div class="card-title">How It's Worked Out</div></div>
+                ${workings}
+            </div>
+            <div>
+                <div class="card">
+                    <div class="card-header"><div class="card-title">Deductions</div><span class="tax-card-total private">${$(t.deductions)}</span></div>
+                    ${deductionsHtml}
+                </div>
+                ${sharesHtml}
+            </div>
+        </div>`;
+}
+
+// Old names, kept so other code can still call them
+function renderTaxSummary() { renderTaxPage(); }
+function renderTaxProjection() {}
+function renderDeductibleList() {}
 
 // ================================================================
 // TAX BRACKET EDITOR
@@ -57,38 +131,18 @@ function renderTaxSummary() {
 
 function renderTaxBracketEditor() {
     const container = document.getElementById('taxBracketEditor');
+    if (!container) return;
     const brackets = getTaxBrackets();
-    
-    const rateClasses = ['rate-0', 'rate-1', 'rate-2', 'rate-3', 'rate-4'];
-    
     container.innerHTML = `
-        ${brackets.map((b, idx) => {
-            const isLast = idx === brackets.length - 1;
-            return `
-                <div class="tax-bracket-row">
-                    <span style="color:var(--text-muted);font-size:11px;min-width:30px;">From</span>
-                    <input class="bracket-input" type="number" step="100" value="${b.min}" 
-                           onchange="updateTaxBracketMin(${idx}, this.value)" style="width:80px;min-width:70px;">
-                    <span class="bracket-arrow">→</span>
-                    ${isLast ? 
-                        `<span style="display:inline-flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px;width:80px;min-width:70px;">∞</span>` :
-                        `<input class="bracket-input" type="number" step="100" value="${b.max}" 
-                                onchange="updateTaxBracketMax(${idx}, this.value)" style="width:80px;min-width:70px;">
-                        `
-                    }
-                    <span style="color:var(--text-muted);font-size:11px;margin-left:4px;">Rate:</span>
-                    <input class="bracket-input rate-input ${rateClasses[idx % rateClasses.length]}" 
-                           type="number" step="0.1" value="${(b.rate * 100).toFixed(1)}" 
-                           onchange="updateTaxBracketRate(${idx}, this.value)">
-                    <span style="color:var(--text-secondary);font-size:12px;">%</span>
-                    <span class="bracket-desc">${escapeHtml(b.description || '')}</span>
-                </div>
-            `;
-        }).join('')}
-        <div style="margin-top:12px;font-size:11px;color:var(--text-muted);">
-            💡 Medicare (2%, none below ~$27k, phased in above that) and the low income tax offset are applied separately. The last bracket extends to infinity.
-        </div>
-    `;
+        <div class="tax-bracket-head"><span>From</span><span>To</span><span>Rate %</span></div>
+        ${brackets.map((b, idx) => `
+            <div class="tax-bracket-row">
+                <input class="bracket-input" type="number" step="100" value="${b.min}" onchange="updateTaxBracketMin(${idx}, this.value)">
+                ${idx === brackets.length - 1 ? '<span class="tax-dim">and up</span>'
+                    : `<input class="bracket-input" type="number" step="100" value="${b.max}" onchange="updateTaxBracketMax(${idx}, this.value)">`}
+                <input class="bracket-input" type="number" step="0.1" value="${(b.rate * 100).toFixed(1)}" onchange="updateTaxBracketRate(${idx}, this.value)">
+            </div>`).join('')}
+        <div class="tax-empty">Medicare levy and the low income offset are added automatically.</div>`;
 }
 
 function updateTaxBracketMin(index, value) {
@@ -110,95 +164,4 @@ function updateTaxBracketRate(index, value) {
     if (isNaN(rate) || rate < 0) return;
     appData.taxBrackets[index].rate = rate;
     updateUI();
-}
-
-// ================================================================
-// DEDUCTIBLE EXPENSES
-// ================================================================
-
-function renderDeductibleList() {
-    const container = document.getElementById('deductibleList');
-    const deductibles = (appData.expenses || []).filter(e => e.deductible && isInFY(e.date));
-    
-    if (deductibles.length === 0) {
-        container.innerHTML = `<div class="empty-state"><div class="icon">💰</div><div class="message">No deductible expenses recorded</div></div>`;
-        return;
-    }
-    
-    const total = deductibles.reduce((s, e) => s + myAmount(e), 0);
-    
-    container.innerHTML = `
-        <div style="margin-bottom:12px;padding:10px 14px;background:rgba(16,185,129,0.06);border-radius:8px;border:1px solid rgba(16,185,129,0.1);display:flex;justify-content:space-between;">
-            <span style="font-weight:600;color:var(--green);">Total Deductible Expenses</span>
-            <span style="font-weight:700;color:var(--green);font-size:18px;">$${total.toFixed(2)}</span>
-        </div>
-        ${deductibles.map(e => `
-            <div class="list-item">
-                <div class="left">
-                    <span class="meta">${escapeHtml(e.date || '')}</span>
-                    <span class="tag">${escapeHtml(e.category || 'Other')}</span>
-                    <span class="label">${escapeHtml(e.description || e.category || 'Expense')}</span>
-                </div>
-                <div class="right">
-                    <span class="amount green">$${myAmount(e).toFixed(2)}</span>
-                </div>
-            </div>
-        `).join('')}
-    `;
-}
-
-// ================================================================
-// TAX PROJECTION
-// ================================================================
-
-function renderTaxProjection() {
-    const container = document.getElementById('taxProjection');
-    const projectedIncome = getFYIncomeProjection().annual;
-    const deductibleTotal = getFYDeductibleTotal();
-    const taxableIncome = Math.max(0, projectedIncome - deductibleTotal);
-    
-    const taxResult = calculateTax(taxableIncome);
-    const afterTax = projectedIncome - taxResult.total;
-    const weeklyTakeHome = afterTax / 52;
-    const monthlyTakeHome = weeklyTakeHome * 4.33;
-    
-    let breakdownHtml = taxResult.breakdown.map(({ bracket, taxable, amount }) => `
-                <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border-color);font-size:13px;">
-                    <span style="color:var(--text-secondary);">${escapeHtml(bracket.description || '')}</span>
-                    <span>$${taxable.toFixed(0)} @ ${(bracket.rate * 100).toFixed(1)}% = <strong>$${amount.toFixed(0)}</strong></span>
-                </div>
-            `).join('');
-    if (taxResult.lito > 0) {
-        breakdownHtml += `
-                <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border-color);font-size:13px;">
-                    <span style="color:var(--text-secondary);">Low income tax offset</span>
-                    <span style="color:var(--green);">-$${taxResult.lito.toFixed(0)}</span>
-                </div>
-            `;
-    }
-
-    container.innerHTML = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;">
-            <div style="background:rgba(255,255,255,0.02);padding:16px;border-radius:8px;border:1px solid var(--border-color);">
-                <div style="font-size:11px;color:var(--text-muted);">Weekly Take-Home</div>
-                <div style="font-size:22px;font-weight:600;color:var(--green);">$${weeklyTakeHome.toFixed(0)}</div>
-            </div>
-            <div style="background:rgba(255,255,255,0.02);padding:16px;border-radius:8px;border:1px solid var(--border-color);">
-                <div style="font-size:11px;color:var(--text-muted);">Monthly Take-Home</div>
-                <div style="font-size:22px;font-weight:600;color:var(--green);">$${monthlyTakeHome.toFixed(0)}</div>
-            </div>
-        </div>
-        <div style="background:rgba(255,255,255,0.02);padding:16px;border-radius:8px;border:1px solid var(--border-color);">
-            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Tax Breakdown</div>
-            ${breakdownHtml}
-            <div style="display:flex;justify-content:space-between;padding:8px 0;font-weight:600;border-top:2px solid var(--border-color);margin-top:4px;">
-                <span>Medicare levy</span>
-                <span>$${taxResult.medicare.toFixed(0)}</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;padding:8px 0;font-weight:700;border-top:2px solid var(--border-color);margin-top:4px;font-size:15px;">
-                <span style="color:var(--red);">Total Tax</span>
-                <span style="color:var(--red);">$${taxResult.total.toFixed(0)}</span>
-            </div>
-        </div>
-    `;
 }

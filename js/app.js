@@ -60,11 +60,8 @@ function initApp() {
             }
             if (tabName === 'tax') {
                 setTimeout(() => {
-                    renderTaxSummary();
+                    renderTaxPage();
                     renderTaxBracketEditor();
-                    renderDeductibleList();
-                    renderTaxProjection();
-                    renderEoySummary();
                 }, 50);
             }
             if (tabName === 'expenses') {

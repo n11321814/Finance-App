@@ -144,7 +144,7 @@ function renderExpenses() {
         const catOptions = extraOption + cats.map(c => `<option value="${escapeHtml(c)}" ${ownCategory === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
         const isExcluded = e.excludeFromTotals || false;
         return `
-        <div class="list-item" style="${isExcluded ? 'opacity:0.5;border-left:3px solid var(--red);' : ''}">
+        <div class="list-item" data-exp="${idx}" style="${isExcluded ? 'opacity:0.5;border-left:3px solid var(--red);' : ''}">
             <div class="left">
                 <span class="meta">${escapeHtml(e.date || '')}</span>
                 <select class="inline-edit expense-cat-select tag" onchange="updateExpense(${idx}, 'category', this.value)">${catOptions}</select>
@@ -247,7 +247,7 @@ function renderPartnerPayments() {
         return;
     }
     list.innerHTML = payments.map(p => `
-        <div class="list-item">
+        <div class="list-item" data-pp="${escapeHtml(p.id)}">
             <div class="left"><span class="meta">${escapeHtml(p.date)}</span></div>
             <div class="right">
                 <span class="currency-input-wrap">

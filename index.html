@@ -50,7 +50,7 @@
             <button class="tab" data-tab="calendar"><span class="tab-num">07</span>Calendar</button>
             <button class="tab" data-tab="lists"><span class="tab-num">08</span>Lists</button>
             <button class="tab" data-tab="shopping"><span class="tab-num">09</span>Shopping</button>
-            <button class="tab" data-tab="rates"><span class="tab-num">10</span>Rates</button>
+            <button class="tab" data-tab="rates"><span class="tab-num">10</span>Home Loans</button>
             <button class="tab" data-tab="investments"><span class="tab-num">11</span>Investments</button>
             <button class="tab" data-tab="planning"><span class="tab-num">12</span>Planning</button>
         </nav>
@@ -145,12 +145,11 @@
         <div class="card">
             <div class="card-header">
                 <div class="card-title">Weekly Hours</div>
+                <span class="card-hint">Type hours, press Enter</span>
             </div>
-            <div class="form-row" style="border-bottom:1px solid var(--border-color);padding-bottom:14px;margin-bottom:14px;">
+            <div class="form-row week-add-row">
                 <input type="date" id="addWeekDate" title="Any day in the week (weeks run Thursday to Wednesday)" style="max-width:170px;" />
-                <button class="btn btn-success" onclick="addEmptyWeek()">+ Add Week</button>
-                <button class="btn btn-outline" onclick="addFutureWeek()" title="Add the week after the latest one in the list">+ Add Future Week</button>
-                <span style="font-size:11px;color:var(--text-muted);">Next week is added automatically each Monday.</span>
+                <button class="btn btn-outline btn-sm" onclick="addEmptyWeek()">+ Add week</button>
             </div>
             <div id="incomeList"></div>
         </div>
@@ -158,85 +157,41 @@
         <div class="card">
             <div class="card-header">
                 <div class="card-title">Pay Rates</div>
-                <span class="badge">Public holiday rates</span>
             </div>
-            <div style="display:flex; gap:16px; flex-wrap:wrap;">
+            <div class="rate-cards">
                 <div class="rate-card">
-                    <div class="rate-label">Avanale (Job 1)</div>
-                    <div class="rate-sub-label" id="rateLabelJob1"></div>
-                    <input class="rate-input" id="rateJob1" type="number" step="0.01" onchange="updateRates()" />
-                    <div class="ph-rate-row">
-                        <label>PH rate</label>
-                        <input class="rate-input" id="phRateJob1" type="number" step="0.01" onchange="updateRates()" style="color:var(--amber);" />
-                    </div>
+                    <div class="rate-label">Avanale</div>
+                    <input class="rate-input" id="rateJob1" type="number" step="0.01" onchange="setCurrentRate(1, 'rate', this.value)" />
+                    <div class="rate-since" id="rateSinceJob1"></div>
                     <div class="pay-rises" id="payRisesJob1"></div>
-                    <div class="rate-stats" id="job1PayNote" style="color:var(--text-muted);"></div>
-                    <div class="rate-stats">
-                        Avg hours: <strong id="job1Hours">0</strong> ·
-                        Projected: <strong id="job1Projected">$0</strong>
-                    </div>
+                    <div class="rate-stats" id="job1Stats"></div>
                 </div>
                 <div class="rate-card">
-                    <div class="rate-label">Cinema (Job 2)</div>
-                    <div class="rate-sub-label" id="rateLabelJob2"></div>
-                    <input class="rate-input" id="rateJob2" type="number" step="0.01" onchange="updateRates()" />
+                    <div class="rate-label">Bayside Cinemas</div>
+                    <input class="rate-input" id="rateJob2" type="number" step="0.01" onchange="setCurrentRate(2, 'rate', this.value)" />
+                    <div class="rate-since" id="rateSinceJob2"></div>
                     <div class="ph-rate-row">
                         <label>PH rate</label>
-                        <input class="rate-input" id="phRateJob2" type="number" step="0.01" onchange="updateRates()" style="color:var(--amber);" />
+                        <input class="rate-input" id="phRateJob2" type="number" step="0.01" onchange="setCurrentRate(2, 'ph', this.value)" style="color:var(--amber);" />
                     </div>
                     <div class="pay-rises" id="payRisesJob2"></div>
-                    <div class="rate-stats" id="job2PayNote" style="color:var(--text-muted);"></div>
-                    <div class="rate-stats">
-                        Avg hours: <strong id="job2Hours">0</strong> ·
-                        Projected: <strong id="job2Projected">$0</strong>
-                    </div>
+                    <div class="rate-stats" id="job2Stats"></div>
                 </div>
                 <div class="rate-card">
-                    <div class="rate-label">Theiss (Job 3)</div>
-                    <div class="rate-sub-label" id="rateLabelJob3"></div>
-                    <input class="rate-input" id="rateJob3" type="number" step="0.01" onchange="updateRates()" />
-                    <div class="ph-rate-row">
-                        <label>PH rate</label>
-                        <input class="rate-input" id="phRateJob3" type="number" step="0.01" onchange="updateRates()" style="color:var(--amber);" />
-                    </div>
-                    <div class="ph-rate-row">
-                        <label>Paid</label>
-                        <select class="rate-input" id="job3PayFrequency" onchange="updateRates()">
-                            <option value="weekly">Weekly</option>
-                            <option value="fortnightly">Fortnightly</option>
-                        </select>
-                    </div>
-                    <div class="ph-rate-row">
-                        <label>Days after week ends</label>
-                        <input class="rate-input" id="job3PayLag" type="number" step="1" min="0" onchange="updateRates()" title="Weeks end on Wednesday: 0 = paid that Wednesday, 5 = the following Monday" />
-                    </div>
-                    <div class="ph-rate-row">
-                        <label>A recent payday</label>
-                        <input class="rate-input" id="job3PayAnchor" type="date" onchange="updateRates()" title="Only needed for fortnightly pay, to line up the cycle" />
-                    </div>
-                    <div class="pay-rises" id="payRisesJob3"></div>
-                    <div class="rate-stats" id="job3PayNote" style="color:var(--text-muted);"></div>
+                    <div class="rate-label">Thiess</div>
+                    <input class="rate-input" id="rateJob3" type="number" step="0.01" onchange="setCurrentRate(3, 'rate', this.value)" />
+                    <div class="rate-since" id="rateSinceJob3"></div>
                     <div class="ph-rate-row">
                         <label>Starts</label>
-                        <input class="rate-input" id="job3Start" type="date" onchange="updateRates()" />
+                        <input class="rate-input" id="job3Start" type="date" onchange="updateJobDates()" />
                     </div>
                     <div class="ph-rate-row">
                         <label>Ends</label>
-                        <input class="rate-input" id="job3End" type="date" onchange="updateRates()" />
+                        <input class="rate-input" id="job3End" type="date" onchange="updateJobDates()" />
                     </div>
-                    <div class="ph-rate-row">
-                        <label>Hrs / week</label>
-                        <input class="rate-input" id="job3ExpectedHours" type="number" step="0.5" min="0" onchange="updateRates()" title="Expected hours per week, used for weeks you haven't logged yet. 0 = use your logged average." />
-                    </div>
-                    <div class="rate-stats">
-                        Avg hours: <strong id="job3Hours">0</strong> ·
-                        Projected: <strong id="job3Projected">$0</strong>
-                    </div>
-                    <div class="rate-stats" id="job3EndNote" style="color:var(--text-muted);"></div>
+                    <div class="pay-rises" id="payRisesJob3"></div>
+                    <div class="rate-stats" id="job3Stats"></div>
                 </div>
-            </div>
-            <div class="rate-stats" style="margin-top:10px;color:var(--text-muted);">
-                "Projected" is this financial year: pay already logged plus expected pay for the weeks still to come.
             </div>
         </div>
 
@@ -401,36 +356,13 @@
 
     <!-- TAB: TAX -->
     <div class="tab-content" id="tab-tax">
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">End-of-Year Summary</div>
-            </div>
-            <div id="eoySummary" class="private"></div>
-        </div>
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">Tax Summary</div>
-            </div>
-            <div class="tax-summary-grid" id="taxSummary"></div>
-        </div>
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">Tax Brackets</div>
-            </div>
+        <div id="taxPage"></div>
+        <details class="card tax-rates-card">
+            <summary class="card-title">Tax Rates</summary>
             <div id="taxBracketEditor"></div>
-        </div>
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">Deductible Expenses</div>
-            </div>
-            <div id="deductibleList"></div>
-        </div>
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">Tax Projection</div>
-            </div>
-            <div id="taxProjection"></div>
-        </div>
+        </details>
+        <!-- Full end-of-year report, only shown when printing -->
+        <div id="eoySummary" class="eoy-print-only"></div>
     </div>
 
     <!-- TAB: NET WORTH -->
@@ -494,6 +426,22 @@
             <div class="cal-hint cal-hint-touch">Hold then drag to add or move · drag edges to resize · tap to edit</div>
             <div id="calendarGrid" class="calendar-wrap"></div>
         </div>
+        <div class="grid-2 cal-lower">
+            <div class="card">
+                <div class="card-header"><div class="card-title">Time Summary</div></div>
+                <div id="calTimeSummary"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><div class="card-title">Colour Groups</div></div>
+                <div id="calGroupList"></div>
+                <div class="form-row" style="margin-top:8px;">
+                    <input type="text" id="calNewGroup" placeholder="Add a group" onkeydown="if(event.key==='Enter')addCalendarGroup()" />
+                    <button class="btn btn-primary btn-sm" onclick="addCalendarGroup()">+ Add</button>
+                </div>
+                <div class="cal-time-note">Click a colour to change it.</div>
+            </div>
+        </div>
+
         <div class="card">
             <div class="card-header">
                 <div class="card-title">All Events</div>
@@ -513,7 +461,7 @@
         <div id="planningTracker"></div>
     </div>
 
-    <!-- TAB: RATES -->
+    <!-- TAB: HOME LOANS (rate tracker) -->
     <div class="tab-content" id="tab-rates">
         <div id="rateTracker"></div>
     </div>
@@ -563,6 +511,7 @@
 <script src="js/planning.js"></script>
 <script src="js/summary.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/context-menu.js"></script>
 <script src="js/app.js"></script>
 
 </body>

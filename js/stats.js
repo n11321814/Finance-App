@@ -40,7 +40,7 @@ function updateStats() {
 
         const avgWeeklyIncome = totalIncome / numIncomeWeeks;
         // Logged so far + expected for the rest of the FY (jobs with start
-        // and end dates, like Theiss, only count while they're active).
+        // and end dates, like Thiess, only count while they're active).
         const projectedIncome = getFYIncomeProjection().annual;
         const taxRate = getFYTaxRate();
         const totalMonthlyBudget = getTotalMonthlyBudget();

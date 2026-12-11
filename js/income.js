@@ -42,12 +42,17 @@ function getThursdayThisWeek() {
 const WEDNESDAY_WEEKLY = { payFrequency: 'weekly', payLagDays: 0 };
 const JOBS = [
     { id: 1, name: 'Avanale', btnClass: 'avanale', chipClass: 'chip-job1', fixedPay: WEDNESDAY_WEEKLY },
-    { id: 2, name: 'Cinema', btnClass: 'cinema', chipClass: 'chip-job2', fixedPay: WEDNESDAY_WEEKLY },
-    { id: 3, name: 'Theiss', btnClass: 'theiss', chipClass: 'chip-job3' }
+    { id: 2, name: 'Cinema', btnClass: 'cinema', chipClass: 'chip-job2', fixedPay: WEDNESDAY_WEEKLY, ph: true },
+    { id: 3, name: 'Thiess', btnClass: 'theiss', chipClass: 'chip-job3', fixedPay: WEDNESDAY_WEEKLY }
 ];
 
 function getJobSettings(jobId) {
-    return appData.jobSettings?.['job' + jobId] || { startDate: '', endDate: '', expectedWeeklyHours: 0 };
+    return appData.jobSettings?.['job' + jobId] || { startDate: '', endDate: '' };
+}
+
+// Only the cinema pays public holiday rates
+function jobHasPh(jobId) {
+    return !!JOBS.find(j => j.id === Number(jobId))?.ph;
 }
 
 // A week runs Thursday - Wednesday; the job counts for that week if any
@@ -106,12 +111,9 @@ function getJobAverages(jobId) {
     return { weeklyHours: hours / n, weeklyPhHours: phHours / n, weeklyPay: pay / n, weeksLogged: weeks.length };
 }
 
-// Expected pay for one job in a future week: the expected hours when
-// they're set, otherwise the job's logged average hours, at the rates
-// for that week (so a pay rise lifts the weeks after it).
+// Expected pay for one job in a future week: the job's logged average
+// hours at the rates for that week (so a pay rise lifts the weeks after it).
 function expectedWeeklyPay(jobId, weekStart, avg = getJobAverages(jobId)) {
-    const expectedHours = getJobSettings(jobId).expectedWeeklyHours || 0;
-    if (expectedHours > 0) return expectedHours * jobRate(jobId, weekStart, false);
     return (avg.weeklyHours - avg.weeklyPhHours) * jobRate(jobId, weekStart, false)
         + avg.weeklyPhHours * jobRate(jobId, weekStart, true);
 }
@@ -222,64 +224,77 @@ function getFYIncomeProjection() {
     return { annual: actualToDate + projectedRemaining, actualToDate, projectedRemaining, byJob };
 }
 
+// A job's pay rates over time, oldest first: the starting rate, then
+// each pay rise. `current` is the one in force this week.
+function getRatePeriods(jobId) {
+    const key = 'job' + jobId;
+    const periods = [{ id: 'base', from: '', rate: appData.rates?.[key] || 0, phRate: appData.phRates?.[key] || 0 }];
+    (appData.payRises || []).filter(r => r.job === jobId).sort((a, b) => a.from.localeCompare(b.from))
+        .forEach(r => periods.push({ id: r.id, from: r.from, rate: r.rate, phRate: r.phRate }));
+    const thu = getThursdayThisWeek();
+    const weekEnd = toLocalISODate(new Date(thu.getFullYear(), thu.getMonth(), thu.getDate() + 6));
+    let current = 0;
+    periods.forEach((p, i) => { if (!p.from || p.from <= weekEnd) current = i; });
+    return { periods, current };
+}
+
 function renderRates() {
     const projection = getFYIncomeProjection();
     JOBS.forEach(job => {
         const key = 'job' + job.id;
         const avg = getJobAverages(job.id);
-        const s = getJobSettings(job.id);
-        document.getElementById('rateJob' + job.id).value = appData.rates?.[key] || 0;
-        document.getElementById('phRateJob' + job.id).value = appData.phRates?.[key] || 0;
-        document.getElementById(key + 'Hours').textContent = avg.weeklyHours.toFixed(1);
-        document.getElementById(key + 'Projected').textContent = '$' + (projection.byJob[job.id] || 0).toFixed(0);
+        const { periods, current } = getRatePeriods(job.id);
+        const cur = periods[current];
+        document.getElementById('rateJob' + job.id).value = cur.rate || 0;
+        const ph = document.getElementById('phRateJob' + job.id);
+        if (ph) ph.value = cur.phRate || 0;
+        const since = document.getElementById('rateSinceJob' + job.id);
+        if (since) since.innerHTML = cur.from
+            ? `Since ${calShortDate(cur.from)} <button class="link-btn" onclick="deletePayRise('${escapeHtml(cur.id)}')" title="Remove this pay rise">undo</button>` : '';
+        document.getElementById(key + 'Stats').textContent =
+            `${avg.weeklyHours.toFixed(1)} h/wk avg · $${Math.round(projection.byJob[job.id] || 0).toLocaleString('en-AU')} this FY`;
         renderPayRises(job.id);
-        if (job.fixedPay) {
-            document.getElementById(key + 'PayNote').textContent = 'Paid weekly on the Wednesday that ends each week.';
-            return;
-        }
-        document.getElementById(key + 'PayFrequency').value = s.payFrequency || 'weekly';
-        document.getElementById(key + 'PayAnchor').value = s.payAnchor || '';
-        document.getElementById(key + 'PayLag').value = s.payLagDays ?? 0;
-        document.getElementById(key + 'PayNote').textContent = s.payFrequency === 'fortnightly' && !s.payAnchor
-            ? 'Enter a recent payday so the fortnightly cycle lines up (treated as weekly until then).'
-            : `This week is paid ${getPayDate(job.id, getThursdayThisWeek()).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}.`;
     });
+    const thiess = getJobSettings(3);
+    document.getElementById('job3Start').value = thiess.startDate || '';
+    document.getElementById('job3End').value = thiess.endDate || '';
+}
 
-    const theiss = getJobSettings(3);
-    document.getElementById('job3Start').value = theiss.startDate || '';
-    document.getElementById('job3End').value = theiss.endDate || '';
-    document.getElementById('job3ExpectedHours').value = theiss.expectedWeeklyHours || 0;
-    document.getElementById('job3EndNote').textContent = theiss.endDate
-        ? ''
-        : 'No end date set, so it is projected through to 30 June.';
+function calShortDate(iso) {
+    return parseLocalDate(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 // ================================================================
 // PAY RISES - each one has a start date. The week it starts in and
 // every week after use the new rates, earlier weeks keep the old ones.
+// The rate in force shows in the main box; older and upcoming rates are
+// listed underneath.
 // ================================================================
 
 function renderPayRises(jobId) {
     const box = document.getElementById('payRisesJob' + jobId);
     if (!box) return;
-    const fmt = n => '$' + (n || 0).toFixed(2);
-    const day = s => parseLocalDate(s).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
-    const rises = (appData.payRises || []).filter(r => r.job === jobId).sort((a, b) => a.from.localeCompare(b.from));
-    const label = document.getElementById('rateLabelJob' + jobId);
-    if (label) label.textContent = rises.length ? 'Before rises' : '';
-    const today = toLocalISODate(new Date());
-    box.innerHTML = rises.map(r => `
-        <div class="pay-rise-row${r.from > today ? ' future' : ''}">
-            <span>From ${day(r.from)}</span>
-            <span class="private">${fmt(r.rate)} · PH ${fmt(r.phRate)}</span>
-            <button class="delete-btn" onclick="deletePayRise('${escapeHtml(r.id)}')" title="Remove">✕</button>
-        </div>`).join('') + `
+    const { periods, current } = getRatePeriods(jobId);
+    const ph = jobHasPh(jobId);
+    const rows = periods.map((p, i) => {
+        if (i === current) return '';
+        const upcoming = i > current;
+        const label = upcoming ? `From ${calShortDate(p.from)}`
+            : `Until ${calShortDate(calAddDays(periods[i + 1].from, -1))}`;
+        return `
+        <div class="pay-rise-row${upcoming ? ' future' : ''}">
+            <span>${label}</span>
+            <span class="private">$${(p.rate || 0).toFixed(2)}${ph ? ` · PH $${(p.phRate || 0).toFixed(2)}` : ''}</span>
+            ${p.id === 'base' ? '<span class="pay-rise-spacer"></span>' : `<button class="delete-btn" onclick="deletePayRise('${escapeHtml(p.id)}')" title="Remove">✕</button>`}
+        </div>`;
+    }).reverse().join('');
+    box.innerHTML = rows + `
         <details class="pay-rise-add">
             <summary>+ Pay rise</summary>
-            <div class="pay-rise-form">
-                <input type="date" id="riseFrom${jobId}" title="Starts from" />
-                <input type="number" step="0.01" id="riseRate${jobId}" placeholder="Rate" />
-                <input type="number" step="0.01" id="risePh${jobId}" placeholder="PH rate" />
+            <div class="pay-rise-form" onkeydown="if(event.key==='Enter'){event.preventDefault();addPayRise(${jobId});}">
+                <input type="date" id="riseFrom${jobId}" title="Starts from" value="${toLocalISODate(new Date())}" />
+                <input type="number" step="0.01" id="riseRate${jobId}" placeholder="New rate" />
+                ${ph ? `<input type="number" step="0.01" id="risePh${jobId}" placeholder="New PH rate" />` : ''}
                 <button class="btn btn-primary btn-sm" onclick="addPayRise(${jobId})">Add</button>
             </div>
         </details>`;
@@ -288,10 +303,16 @@ function renderPayRises(jobId) {
 function addPayRise(jobId) {
     const from = document.getElementById('riseFrom' + jobId).value;
     const rate = parseFloat(document.getElementById('riseRate' + jobId).value);
-    const phRate = parseFloat(document.getElementById('risePh' + jobId).value);
+    const phEl = document.getElementById('risePh' + jobId);
     if (!from) return alert('Pick the date it starts');
     if (!(rate > 0)) return alert('Enter the new rate');
-    if (!(phRate > 0)) return alert('Enter the new PH rate');
+    let phRate;
+    if (jobHasPh(jobId)) {
+        phRate = parseFloat(phEl && phEl.value);
+        if (!(phRate > 0)) return alert('Enter the new PH rate');
+    } else {
+        phRate = rate;   // no public holiday rate at this job
+    }
     appData.payRises = (appData.payRises || []).filter(r => !(r.job === jobId && r.from === from));
     appData.payRises.push({ id: genId(), job: jobId, from, rate, phRate });
     updateUI();
@@ -302,29 +323,32 @@ function deletePayRise(id) {
     updateUI();
 }
 
-function updateRates() {
-    const num = id => parseFloat(document.getElementById(id).value) || 0;
-    const val = id => document.getElementById(id).value || '';
-    JOBS.forEach(job => {
-        const key = 'job' + job.id;
-        appData.rates[key] = num('rateJob' + job.id);
-        appData.phRates[key] = num('phRateJob' + job.id);
-        if (job.fixedPay) return;
-        appData.jobSettings[key] = {
-            ...getJobSettings(job.id),
-            payFrequency: val(key + 'PayFrequency') || 'weekly',
-            payAnchor: val(key + 'PayAnchor'),
-            payLagDays: Math.max(0, Math.round(num(key + 'PayLag')))
-        };
-    });
+// The main box edits the rate in force this week (the starting rate, or
+// the latest pay rise)
+function setCurrentRate(jobId, field, value) {
+    const n = parseFloat(value) || 0;
+    const { periods, current } = getRatePeriods(jobId);
+    const cur = periods[current];
+    if (cur.id === 'base') {
+        appData[field === 'ph' ? 'phRates' : 'rates']['job' + jobId] = n;
+    } else {
+        const r = appData.payRises.find(x => x.id === cur.id);
+        if (field === 'ph') r.phRate = n; else { r.rate = n; if (!jobHasPh(jobId)) r.phRate = n; }
+    }
+    updateUI();
+}
+
+function updateJobDates() {
     appData.jobSettings.job3 = {
         ...appData.jobSettings.job3,
-        startDate: val('job3Start'),
-        endDate: val('job3End'),
-        expectedWeeklyHours: num('job3ExpectedHours')
+        startDate: document.getElementById('job3Start').value || '',
+        endDate: document.getElementById('job3End').value || ''
     };
     updateUI();
 }
+
+// Older name kept for anything still calling it
+function updateRates() { updateJobDates(); }
 
 // ================================================================
 // ADD EMPTY WEEK
@@ -431,41 +455,48 @@ function updateWeekDate(weekIdx, newDate) {
     updateUI();
 }
 
-function toggleWeekExpanded(weekIdx) {
-    const content = document.getElementById('week-content-' + weekIdx);
-    const toggleBtn = document.getElementById('week-toggle-' + weekIdx);
-    if (!content) return;
+// Weeks that are open, by start date. This week starts open.
+const openWeeks = new Set();
+let openWeeksSeeded = false;
+const WEEKS_SHOWN = 6;      // older weeks fold away
+let showOlderWeeks = false;
 
-    const isExpanded = content.style.display !== 'none';
-    content.style.display = isExpanded ? 'none' : 'block';
-    if (toggleBtn) {
-        toggleBtn.textContent = isExpanded ? '▼' : '▲';
-    }
+function toggleWeekExpanded(weekIdx) {
+    const w = appData.income[weekIdx];
+    if (!w) return;
+    if (openWeeks.has(w.date)) openWeeks.delete(w.date); else openWeeks.add(w.date);
+    renderIncome();
 }
 
 // ================================================================
-// SHIFT OPERATIONS (with public holiday flag)
+// SHIFT OPERATIONS
 // ================================================================
 
+// Type hours and press Enter. At the cinema, "6p" (or ticking PH) logs a
+// public holiday shift. The box stays ready for the next shift.
 function addShiftToWeek(weekIdx, job) {
     const input = document.getElementById('shiftInput_' + weekIdx + '_' + job);
     const phCheck = document.getElementById('shiftPH_' + weekIdx + '_' + job);
     if (!input) return;
-    const hours = parseFloat(input.value);
+    const raw = String(input.value).trim().toLowerCase();
+    const hours = parseFloat(raw);
     if (!hours || hours <= 0) {
-        input.style.borderColor = 'var(--red)';
-        setTimeout(() => input.style.borderColor = '', 1500);
+        input.classList.add('bad');
+        setTimeout(() => input.classList.remove('bad'), 1200);
         return;
     }
     const week = appData.income[weekIdx];
     if (!week.shifts) week.shifts = [];
-    const isPH = phCheck ? phCheck.checked : false;
+    const isPH = jobHasPh(job) && ((phCheck && phCheck.checked) || /p/.test(raw));
     week.shifts.push({ job, hours, id: genId(), ph: isPH });
-    input.value = '';
-    if (phCheck) phCheck.checked = false;
+    openWeeks.add(week.date);
     updateUI();
-    const content = document.getElementById('week-content-' + weekIdx);
-    if (content) content.style.display = 'block';
+    const again = document.getElementById('shiftInput_' + weekIdx + '_' + job);
+    if (again && again.focus) again.focus();
+}
+
+function shiftInputKey(e, weekIdx, job) {
+    if (e.key === 'Enter') { e.preventDefault(); addShiftToWeek(weekIdx, job); }
 }
 
 function updateWeekShift(weekIdx, shiftId, newHours) {
@@ -473,12 +504,8 @@ function updateWeekShift(weekIdx, shiftId, newHours) {
     const shift = week.shifts.find(s => s.id === shiftId);
     if (shift) {
         shift.hours = parseFloat(newHours) || 0;
-        if (shift.hours === 0) {
-            week.shifts = week.shifts.filter(s => s.id !== shiftId);
-        }
+        if (shift.hours === 0) week.shifts = week.shifts.filter(s => s.id !== shiftId);
         updateUI();
-        const content = document.getElementById('week-content-' + weekIdx);
-        if (content) content.style.display = 'block';
     }
 }
 
@@ -486,10 +513,8 @@ function toggleShiftPH(weekIdx, shiftId, checked) {
     const week = appData.income[weekIdx];
     const shift = week.shifts.find(s => s.id === shiftId);
     if (shift) {
-        shift.ph = checked;
+        shift.ph = checked === undefined ? !shift.ph : checked;
         updateUI();
-        const content = document.getElementById('week-content-' + weekIdx);
-        if (content) content.style.display = 'block';
     }
 }
 
@@ -497,44 +522,28 @@ function deleteWeekShift(weekIdx, shiftId) {
     const week = appData.income[weekIdx];
     week.shifts = week.shifts.filter(s => s.id !== shiftId);
     updateUI();
-    const content = document.getElementById('week-content-' + weekIdx);
-    if (content) content.style.display = 'block';
 }
 
 // ================================================================
-// RENDER INCOME LIST - Expandable weeks with PH support
+// RENDER INCOME LIST - one row per job: shifts, then a box to add more
 // ================================================================
 
-// One shift chip: editable hours, PH toggle, delete.
-function shiftChipHtml(s, weekIdx, si, jobClass) {
-    const isPH = s.ph || false;
+function shiftChipHtml(s, weekIdx, job) {
+    const ph = jobHasPh(job.id);
     return `
-        <div class="shift-chip-wrap ${isPH ? 'ph-active' : ''}">
-            <span class="shift-index">#${si + 1}</span>
-            <input class="inline-edit hours-input-wide ${isPH ? 'ph' : jobClass}" type="number" step="0.25" min="0"
-                   value="${s.hours}"
-                   onchange="updateWeekShift(${weekIdx}, '${s.id}', this.value)" />
-            <span class="shift-unit">h</span>
-            <label class="ph-toggle ${isPH ? 'active' : ''}" title="Public holiday rate">
-                <input type="checkbox" ${isPH ? 'checked' : ''}
-                       onchange="toggleShiftPH(${weekIdx}, '${s.id}', this.checked)" />
-                <span class="ph-label">PH</span>
-            </label>
-            <button class="shift-delete" onclick="deleteWeekShift(${weekIdx}, '${s.id}')">✕</button>
-        </div>
-    `;
+        <span class="shift-chip ${s.ph ? 'ph' : ''}" data-week="${weekIdx}" data-shift="${escapeHtml(s.id)}">
+            <input type="number" step="0.25" min="0" value="${s.hours}" aria-label="${job.name} hours"
+                   onchange="updateWeekShift(${weekIdx}, '${s.id}', this.value)" onkeydown="if(event.key==='Enter')this.blur()" />
+            ${ph ? `<button class="shift-ph ${s.ph ? 'on' : ''}" onclick="toggleShiftPH(${weekIdx}, '${s.id}')" title="Public holiday rate">PH</button>` : ''}
+            <button class="shift-x" onclick="deleteWeekShift(${weekIdx}, '${s.id}')" title="Remove">✕</button>
+        </span>`;
 }
 
-// Input + PH checkbox + button for adding a shift to a job.
-function shiftAddHtml(weekIdx, job) {
-    return `
-        <input type="number" id="shiftInput_${weekIdx}_${job.id}" placeholder="${job.name} hrs" step="0.25" min="0" />
-        <label class="ph-toggle ph-toggle-add" title="Public holiday rate">
-            <input type="checkbox" id="shiftPH_${weekIdx}_${job.id}" />
-            <span class="ph-label">PH</span>
-        </label>
-        <button onclick="addShiftToWeek(${weekIdx}, ${job.id})" class="add-btn ${job.btnClass}">+ ${job.name}</button>
-    `;
+function weekRange(date) {
+    const thu = parseLocalDate(date);
+    const wed = new Date(thu.getFullYear(), thu.getMonth(), thu.getDate() + 6);
+    const f = d => d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+    return `${f(thu)} – ${f(wed)}`;
 }
 
 function renderIncome() {
@@ -542,96 +551,70 @@ function renderIncome() {
     // Suggest the next week worth adding (unless you're picking one right now)
     const picker = document.getElementById('addWeekDate');
     if (picker && document.activeElement !== picker) picker.value = suggestWeekToAdd();
+    if (!openWeeksSeeded) { openWeeks.add(toLocalISODate(getThursdayThisWeek())); openWeeksSeeded = true; }
     if (!appData.income || appData.income.length === 0) {
-        list.innerHTML = `<div class="empty-state"><div class="icon">📋</div><div class="message">No weeks entered yet</div><div class="sub">Click "Add Week" to start tracking your hours</div></div>`;
+        list.innerHTML = `<div class="empty-state"><div class="icon">📋</div><div class="message">No weeks yet</div></div>`;
         return;
     }
-
+    const thisWeek = toLocalISODate(getThursdayThisWeek());
     const sorted = [...appData.income].sort((a, b) => b.date.localeCompare(a.date));
+    // Future weeks, this week and the last few; older ones on request
+    const cut = sorted.findIndex(w => w.date <= thisWeek);
+    const keep = (cut === -1 ? sorted.length : cut) + WEEKS_SHOWN;
+    const hidden = showOlderWeeks ? 0 : Math.max(0, sorted.length - keep);
+    const shown = hidden ? sorted.slice(0, keep) : sorted;
 
-    list.innerHTML = sorted.map((w) => {
-        const originalIdx = appData.income.indexOf(w);
+    list.innerHTML = shown.map(w => {
+        const idx = appData.income.indexOf(w);
         const shifts = w.shifts || [];
-        const totalIncome = getTotalIncome([w]);
-        const totalHours = shifts.reduce((s, sh) => s + sh.hours, 0);
+        const total = getTotalIncome([w]);
+        const hours = shifts.reduce((t, sh) => t + sh.hours, 0);
+        const open = openWeeks.has(w.date);
+        const dup = appData.income.filter(o => o.date === w.date).length > 1;
+        const notThu = parseLocalDate(w.date).getDay() !== 4;
 
-        // Show a job in this week if it was active then, or if the week
-        // already has shifts for it.
-        const weekJobs = JOBS
-            .map(job => {
-                const jobShifts = shifts.filter(s => s.job === job.id);
-                return { job, jobShifts, hours: jobShifts.reduce((s, sh) => s + sh.hours, 0) };
-            })
-            .filter(({ job, jobShifts }) => jobShifts.length > 0 || isJobActiveInWeek(job.id, w.date));
+        // A job shows if it was active that week, or already has shifts
+        const rows = JOBS.map(job => {
+            const js = shifts.filter(sh => sh.job === job.id);
+            return { job, js, hours: js.reduce((t, sh) => t + sh.hours, 0), pay: js.reduce((t, sh) => t + shiftPay(sh, w.date), 0) };
+        }).filter(({ job, js }) => js.length || isJobActiveInWeek(job.id, w.date));
 
-        const jobColHtml = ({ job, jobShifts, hours }) => {
-            const phRate = jobRate(job.id, w.date, true);
-            const shiftsHtml = jobShifts.map((s, si) => shiftChipHtml(s, originalIdx, si, job.chipClass)).join('');
-            return `
-            <div class="shift-job-col">
-                <div class="job-label">${job.name} <span class="job-sub">(Job ${job.id})</span></div>
-                <div class="shift-chips-container">
-                    ${shiftsHtml || '<span class="empty-shifts">No shifts added</span>'}
+        const rowHtml = ({ job, js, hours, pay }) => `
+            <div class="shift-row job${job.id}">
+                <div class="shift-row-name">${job.name}</div>
+                <div class="shift-row-chips">
+                    ${js.map(sh => shiftChipHtml(sh, idx, job)).join('')}
+                    <input class="shift-add" type="text" inputmode="decimal" id="shiftInput_${idx}_${job.id}" placeholder="+ hrs"
+                           onkeydown="shiftInputKey(event, ${idx}, ${job.id})" title="Type hours and press Enter${jobHasPh(job.id) ? '. Add p for a public holiday, e.g. 6p' : ''}" />
                 </div>
-                <div class="shift-total-row">
-                    Total: <strong>${hours.toFixed(1)}h</strong>
-                    <span class="ph-rate-note" style="color:var(--text-muted);">paid ${getPayDate(job.id, w.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
-                    ${phRate > 0 ? `<span class="ph-rate-note">PH rate: $${phRate}/h</span>` : ''}
-                </div>
-            </div>
-        `;
-        };
+                <div class="shift-row-total">${hours ? `${+hours.toFixed(2)}h · <span class="private">$${Math.round(pay).toLocaleString('en-AU')}</span>` : ''}</div>
+            </div>`;
 
         return `
-            <div class="week-card">
-                <div class="week-header" onclick="toggleWeekExpanded(${originalIdx})">
-                    <div class="week-header-left">
-                        <span class="week-title">Week ${w.week}</span>
-                        <span class="week-date">${w.date}</span>
-                        ${appData.income.filter(other => other.date === w.date).length > 1
-                            ? '<span class="week-shift-count empty" title="Another week has the same start date, so both are counted. Move these shifts into one week and delete the other.">⚠ duplicate week</span>'
-                            : ''}
-                        ${parseLocalDate(w.date).getDay() !== 4
-                            ? '<span class="week-shift-count empty" title="Weeks run Thursday - Wednesday. Older versions of Add Week saved the wrong date - expand to fix.">⚠ not a Thursday</span>'
-                            : ''}
-                        <span class="week-hours-pill">${totalHours.toFixed(1)}h total</span>
-                        ${shifts.length > 0
-                            ? `<span class="week-shift-count">${shifts.length} shifts</span>`
-                            : '<span class="week-shift-count empty">empty</span>'}
-                    </div>
-                    <div class="week-header-right">
-                        <span class="week-income-display">$${totalIncome.toFixed(2)}</span>
-                        <span id="week-toggle-${originalIdx}" class="week-toggle-arrow">▼</span>
-                        <button class="delete-btn" onclick="event.stopPropagation();deleteWeek(${originalIdx})" style="margin:0;">✕</button>
-                    </div>
+            <div class="week-card ${open ? 'open' : ''} ${w.date === thisWeek ? 'current' : ''}" data-week="${idx}">
+                <div class="week-header" onclick="toggleWeekExpanded(${idx})">
+                    <span class="week-range">${weekRange(w.date)}${w.date === thisWeek ? ' <span class="week-now">this week</span>' : ''}</span>
+                    ${dup ? '<span class="week-warn" title="Another week has the same start date, so both are counted">⚠ duplicate week</span>' : ''}
+                    ${notThu ? '<span class="week-warn" title="Weeks run Thursday to Wednesday">⚠ not a Thursday</span>' : ''}
+                    <span class="week-hours">${hours ? +hours.toFixed(2) + 'h' : '—'}</span>
+                    <span class="week-income-display private">$${total.toFixed(0)}</span>
+                    <span class="week-toggle-arrow">${open ? '▾' : '▸'}</span>
                 </div>
-                <div id="week-content-${originalIdx}" class="week-content" style="display:none;">
-                    <div class="week-date-row">
-                        <span>Week starting:</span>
-                        <input class="inline-edit week-date-input" type="date" value="${w.date}"
-                               onchange="updateWeekDate(${originalIdx}, this.value)" />
-                    </div>
-                    <div class="shift-job-grid">
-                        ${weekJobs.map(jobColHtml).join('')}
-                    </div>
-                    <div class="shift-add-area">
-                        <span class="shift-add-label">+ Add:</span>
-                        ${weekJobs.map(({ job }) => shiftAddHtml(originalIdx, job)).join('')}
-                    </div>
-                    <div class="week-footer-row">
-                        <span class="week-footer-hours">
-                            Total hours: <strong class="white">${totalHours.toFixed(1)}h</strong>
-                            ${weekJobs.map(({ job, hours }) => `
-                                <span class="dot">·</span>
-                                ${job.name}: <strong class="job${job.id}">${hours.toFixed(1)}h</strong>
-                            `).join('')}
-                        </span>
-                        <span class="week-footer-income">$${totalIncome.toFixed(2)}</span>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
+                ${open ? `
+                <div class="week-content">
+                    ${rows.map(rowHtml).join('')}
+                    ${dup || notThu ? `<div class="week-date-row">Week starts <input class="inline-edit week-date-input" type="date" value="${w.date}" onchange="updateWeekDate(${idx}, this.value)" /></div>` : ''}
+                </div>` : ''}
+            </div>`;
+    }).join('') + (hidden ? `<button class="link-btn weeks-more" onclick="showOlderWeeks=true;renderIncome()">Show ${hidden} older week${hidden === 1 ? '' : 's'}</button>`
+        : showOlderWeeks && sorted.length > keep ? `<button class="link-btn weeks-more" onclick="showOlderWeeks=false;renderIncome()">Hide older weeks</button>` : '');
+}
+
+// Right-click helper: pick a new start date for a week
+function changeWeekDatePrompt(weekIdx) {
+    const w = appData.income[weekIdx];
+    const v = prompt('Week starts (YYYY-MM-DD, a Thursday)', w.date);
+    if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) updateWeekDate(weekIdx, v);
 }
 
 // ================================================================

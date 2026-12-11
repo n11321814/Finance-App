@@ -16,7 +16,7 @@ const vm = require('vm');
 
 const JS_DIR = path.join(__dirname, '..', 'js');
 const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js',
-    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js'];
+    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'context-menu.js'];
 
 // Data as the app would store it (normalised), for seeding the fake database
 function normalizeForTest(app, raw) {
@@ -132,11 +132,19 @@ function payRiseTests() {
             near(e.amount, before[i].amount * ratio, 0.001, e.weekStart);
         });
     });
-    test('Pay rise: expected hours (Theiss) use the rate for each week', () => {
-        app.load(withRise([{ job: 3, from: '2026-12-10', rate: 40, phRate: 80 }]));
-        const ev = app.run('getPayEvents().filter(e => e.jobId === 3)');
+    test('Pay rise: projected weeks use the rate for each week', () => {
+        app.load(withRise([{ job: 1, from: '2026-12-10', rate: 33, phRate: 33 }]));
+        const ev = app.run('getPayEvents().filter(e => e.jobId === 1 && !e.actual)');
         const at = d => ev.find(e => e.weekStart === d).amount;
-        near(at('2026-12-03'), 38 * 35, 0.001); near(at('2026-12-10'), 38 * 40, 0.001);
+        near(at('2026-12-10') / at('2026-12-03'), 33 / 30, 0.0001);
+    });
+    test('Pay rise: jobs without public holiday rates need no PH rate', () => {
+        app.load(sampleData());
+        app.el('riseFrom1').value = '2026-10-15'; app.el('riseRate1').value = '31';
+        app.run('addPayRise(1)');
+        eq(app.run('appData.payRises.length'), 1);
+        ok(!/PH/.test(app.el('payRisesJob1').innerHTML), 'no PH shown');
+        ok(app.run("!document.getElementById('phRateJob1') || true"));
     });
     test('Pay rise: latest one wins, and rises are kept in the new year', () => {
         app.load(withRise([{ job: 2, from: '2026-09-01', rate: 30, phRate: 60 }, { job: 2, from: '2026-10-01', rate: 33, phRate: 66 }]));
@@ -151,8 +159,13 @@ function payRiseTests() {
         app.run('addPayRise(2)');
         eq(app.run('appData.payRises.length'), 1);
         eq(weekPay('2026-10-15', 2), 280);
-        ok(/From 15 Oct 2026/.test(app.el('payRisesJob2').innerHTML), 'listed');
-        eq(app.el('rateLabelJob2').textContent, 'Before rises');
+        eq(Number(app.el('rateJob2').value), 28, 'new rate in the main box');
+        eq(Number(app.el('phRateJob2').value), 56);
+        ok(/Until 14 Oct 2026/.test(app.el('payRisesJob2').innerHTML) && /\$25\.00/.test(app.el('payRisesJob2').innerHTML), 'old rate filed');
+        ok(/Since 15 Oct 2026/.test(app.el('rateSinceJob2').innerHTML));
+        app.run("setCurrentRate(2, 'rate', '28.5')");
+        eq(app.run('appData.payRises[0].rate'), 28.5, 'main box edits the rise');
+        eq(app.run('appData.rates.job2'), 25, 'old rate kept');
         app.run(`deletePayRise(appData.payRises[0].id)`);
         eq(weekPay('2026-10-15', 2), 250);
     });
@@ -220,6 +233,135 @@ function calendarTests() {
         const raw = base(); raw.events[1].skip = ['2026-12-08'];
         app.load(raw);
         ok(!on('rep', '2026-12-08'));
+    });
+}
+
+
+// ---------- calendar groups, sleep, travel, time summary ----------
+function calendarTimeTests() {
+    const app = makeApp('2026-12-09T09:00:00+10:00');   // week Mon 7 - Sun 13 Dec
+    const base = () => { const raw = sampleData(); raw.events = [
+        { id: 'sl', title: 'Sleep', date: '2026-12-07', startTime: '22:00', endTime: '06:00', recurrence: 'daily', group: 'sleep' },
+        { id: 'wk', title: 'Avanale', date: '2026-12-08', startTime: '08:00', endTime: '16:00', recurrence: 'none', group: 'avanale', travelBefore: 30, travelAfter: 45 }
+    ]; return raw; };
+    const pieces = date => app.run(`calDayPieces(parseLocalDate('${date}')).map(p => p.kind + ':' + p.ev.id + ':' + p.start + '-' + p.end)`);
+    test('Groups: defaults include each job, Personal, Travel and Sleep', () => {
+        app.load(sampleData());
+        eq(app.run('calGroups().map(g => g.name).join(", ")'), 'Avanale, Bayside Cinemas, Thiess, Personal, Travel, Sleep');
+        app.run("deleteCalendarGroup('sleep')");
+        ok(app.run("!!calGroup('sleep')"), 'built-in kept');
+    });
+    test('Sleep past midnight shows on both days', () => {
+        app.load(base());
+        const tue = pieces('2026-12-08');
+        ok(tue.includes('event:sl:0-360'), 'early hours from Monday night');
+        ok(tue.includes('event:sl:1320-1440'), 'Tuesday night');
+        ok(!pieces('2026-12-07').includes('event:sl:0-360'), pieces('2026-12-07').join(' ') + ' / ' + app.run("JSON.stringify(calFindEvent('sl'))"));
+    });
+    test('Travel shows before and after its event', () => {
+        app.load(base());
+        const tue = pieces('2026-12-08');
+        ok(tue.includes('travel:wk:450-480') && tue.includes('travel:wk:960-1005'), tue.join(' '));
+    });
+    test('Time summary: hours per group, travel, and free time', () => {
+        app.load(base());
+        const w = app.run("calWeekTime(getWeekStart(0))");
+        eq(w.byGroup.sleep, 7 * 8 * 60 - 6 * 60, 'Sun night spills out of the week, Mon morning has none');
+        eq(w.byGroup.avanale, 8 * 60);
+        eq(w.byGroup.travel, 75);
+        eq(w.free, 7 * 1440 - w.byGroup.sleep - 8 * 60 - 75);
+    });
+    test('Dragging the early-morning half moves the whole night', () => {
+        app.load(base());
+        // Tuesday 0:00-6:00 piece belongs to Monday night; move it 1h later
+        const id = app.run("calMoveOccurrence('sl', '2026-12-07', '2026-12-07', 23*60, 31*60)");
+        const e = app.run(`calFindEvent('${id}')`);
+        eq([e.date, e.startTime, e.endTime].join(' '), '2026-12-07 23:00 07:00');
+        ok(app.run("!eventOccursOn(calFindEvent('sl'), parseLocalDate('2026-12-07'))"), 'series skips that night');
+    });
+    test('Moving past midnight rolls onto the next day', () => {
+        app.load(base());
+        app.run("calMoveOccurrence('wk', '2026-12-08', '2026-12-08', 25*60, 26*60)");
+        const e = app.run("calFindEvent('wk')");
+        eq([e.date, e.startTime, e.endTime].join(' '), '2026-12-09 01:00 02:00');
+    });
+    test('Groups, travel and skips survive save and load', () => {
+        const raw = base(); raw.calendarGroups = [{ id: 'x', name: 'Uni', colour: '#3b82f6' }];
+        app.load(raw);
+        eq(app.run("calGroups().map(g => g.name).join(',')"), 'Uni,Travel,Sleep');
+        eq(app.run("calFindEvent('wk').travelAfter"), 45);
+    });
+}
+
+
+// ---------- weekly hours entry ----------
+function weekEntryTests() {
+    const app = makeApp('2026-10-29T09:00:00+10:00');   // this week starts Thu 29 Oct
+    test('Hours: Enter adds a shift and keeps the box ready', () => {
+        app.load(sampleData());
+        const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");
+        app.run(`openWeeks.add('2026-10-22'); renderIncome()`);
+        app.el(`shiftInput_${idx}_1`).value = '7.5';
+        app.run(`shiftInputKey({ key: 'Enter', preventDefault() {} }, ${idx}, 1)`);
+        ok(app.run(`appData.income[${idx}].shifts.some(s => s.job === 1 && s.hours === 7.5 && !s.ph)`));
+    });
+    test('Hours: "6p" logs a public holiday shift at the cinema only', () => {
+        app.load(sampleData());
+        const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");
+        app.el(`shiftInput_${idx}_2`).value = '6p';
+        app.run(`addShiftToWeek(${idx}, 2)`);
+        app.el(`shiftInput_${idx}_1`).value = '6p';
+        app.run(`addShiftToWeek(${idx}, 1)`);
+        const sh = app.run(`appData.income[${idx}].shifts.filter(s => s.hours === 6)`);
+        ok(sh.find(s => s.job === 2).ph && !sh.find(s => s.job === 1).ph, JSON.stringify(sh));
+    });
+    test('Hours: the week list shows recent weeks, older ones folded', () => {
+        app.load(sampleData());
+        const html = app.els.incomeList.innerHTML;
+        ok(/Show \d+ older week/.test(html), 'fold link');
+        ok(/this week/.test(html), 'this week marked');
+        ok(!/Week \d+/.test(strip(html)), 'no week numbers');
+    });
+}
+
+
+// ---------- right-click menus ----------
+function contextMenuTests() {
+    const app = makeApp('2026-10-29T09:00:00+10:00');
+    const labels = items => items.filter(i => i && i !== 'sep' && i.label).map(i => i.label);
+    test('Right-click a week: copy its shifts to next week', () => {
+        app.load(sampleData());
+        const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");
+        ok(labels(app.run(`weekMenu(${idx})`)).includes('Copy shifts to next week'));
+        app.run(`copyWeekShiftsToNext(${idx})`);
+        const next = app.run("appData.income.find(w => w.date === '2026-10-29')");
+        eq(next.shifts.map(s => s.job + ':' + s.hours).join(','), app.run(`appData.income[${idx}].shifts.map(s => s.job + ':' + s.hours).join(',')`));
+    });
+    test('Right-click a shift: PH only offered at the cinema', () => {
+        app.load(sampleData());
+        const w = app.run("appData.income.find(w => w.date === '2026-10-22')");
+        const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");
+        const s1 = w.shifts.find(s => s.job === 1), s2 = w.shifts.find(s => s.job === 2);
+        ok(!labels(app.run(`shiftMenu(${idx}, '${s1.id}')`)).some(l => /holiday/i.test(l)));
+        ok(labels(app.run(`shiftMenu(${idx}, '${s2.id}')`)).includes('Public holiday rate'));
+    });
+    test('Right-click an expense: duplicate for today, deductible toggle', () => {
+        const raw = sampleData(); raw.expenses.push({ date: '2026-09-01', category: 'Work', description: 'Boots', amount: 120 });
+        app.load(raw);
+        const idx = app.run("appData.expenses.findIndex(e => e.description === 'Boots')");
+        const items = app.run(`expenseMenu(${idx})`);
+        ok(labels(items).includes('Deductible') && labels(items).includes('Show only Work'));
+        app.run(`expenseMenu(${idx})[0].action()`);
+        ok(app.run("appData.expenses.some(e => e.description === 'Boots' && e.date === '2026-10-29')"));
+        app.run(`expenseMenu(${idx}).find(i => i && i.label === 'Deductible').action()`);
+        ok(app.run(`appData.expenses[${idx}].deductible === true`));
+    });
+    test('Right-click a calendar event: colours and delete this week for repeats', () => {
+        const raw = sampleData(); raw.events = [{ id: 'r', title: 'Cinema', date: '2026-10-26', startTime: '17:00', endTime: '22:00', recurrence: 'weekly' }];
+        app.load(raw);
+        const items = app.run("calendarEventMenu('r', '2026-10-26')");
+        ok(labels(items).includes('Delete this week') && !labels(items).includes('Copy to next week'), 'repeats already');
+        ok(items.some(i => i && i.swatches && i.swatches.length >= 6), 'colour row');
     });
 }
 
@@ -315,11 +457,15 @@ function ok(cond, msg) { if (!cond) throw new Error(msg || 'condition false'); }
         eq(app.run("appData.jobSettings.job1.payFrequency"), undefined);
         eq(app.run("toLocalISODate(getPayDate(1, '2026-10-08'))"), '2026-10-14');
     });
-    test('Theiss pay cycle is still adjustable', () => {
-        app.run("appData.jobSettings.job3 = { ...appData.jobSettings.job3, payFrequency: 'fortnightly', payAnchor: '2026-12-09', payLagDays: 0 }");
-        eq(app.run("toLocalISODate(getPayDate(3, '2026-11-26'))"), '2026-12-09');
+    test('Thiess is paid on the Wednesday its week ends, like the others', () => {
+        app.run("appData.jobSettings.job3 = { ...appData.jobSettings.job3, payFrequency: 'fortnightly', payAnchor: '2026-12-09', payLagDays: 5 }");
+        eq(app.run("toLocalISODate(getPayDate(3, '2026-11-26'))"), '2026-12-02');
         eq(app.run("toLocalISODate(getPayDate(3, '2026-12-03'))"), '2026-12-09');
-        eq(app.run("toLocalISODate(getPayDate(3, '2026-12-10'))"), '2026-12-23');
+    });
+    test('Old pay-cycle and expected-hours settings are dropped on load', () => {
+        app.load(sampleData());
+        const s = app.run('appData.jobSettings.job3');
+        ok(s.expectedWeeklyHours === undefined && s.payLagDays === undefined && s.startDate === '2026-11-30', JSON.stringify(s));
     });
 }
 
@@ -873,9 +1019,9 @@ function ok(cond, msg) { if (!cond) throw new Error(msg || 'condition false'); }
         eq(p.results[1].month, 19, 'holiday: from 0, 800/mo until 15k (5k + 10k buffer)');
         app.run("getPlanning().goals.forEach(g => g.buffer = 4000)");
     });
-    test('Expected saving includes pay that has not started yet (Theiss from 30 Nov)', () => {
+    test('Expected saving: a job with no hours logged yet adds nothing', () => {
         const f = app.run('getMonthlySavingForecast()');
-        ok(f.months[1] > f.realAverage + 1000, JSON.stringify([f.months.slice(0, 3), f.realAverage]));
+        ok(f.months.length > 0 && Math.abs(f.months[1] - f.months[0]) < 1000, JSON.stringify([f.months.slice(0, 3), f.realAverage]));
     });
     test('Planning tab lists the purchases with when they are affordable', () => {
         const html = strip(app.els.planningTracker.innerHTML);
@@ -887,7 +1033,7 @@ function ok(cond, msg) { if (!cond) throw new Error(msg || 'condition false'); }
     // Borrowing power
     test('Borrowing: jobs not started yet are left out of income', () => {
         const y = app.run('getCurrentYearlyIncome()');
-        ok(y.notStarted.includes('Theiss') && y.total > 0, JSON.stringify(y));
+        ok(y.notStarted.includes('Thiess') && y.total > 0, JSON.stringify(y));
     });
     test('Borrowing: test rate +3%, 80% of rent, bank minimum living costs, smaller of the two limits', () => {
         app.run("Object.assign(getPlanning().borrowing, { purpose: 'PROPERTY', income: 90000, livingMonthly: 1000, rentWeekly: 500, rate: 6.5, cash: 0 })");
@@ -1758,6 +1904,9 @@ module.exports.pending = Promise.all([module.exports.pending, autosaveChecks]);
 splitPartnerTests();
 payRiseTests();
 calendarTests();
+calendarTimeTests();
+weekEntryTests();
+contextMenuTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

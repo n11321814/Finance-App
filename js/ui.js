@@ -29,12 +29,11 @@ function updateUI() {
     try { renderExpenseBreakdown(); } catch(e) { console.warn('renderExpenseBreakdown failed:', e); }
     try { renderMonthlyExpensesChart(); } catch(e) { console.warn('renderMonthlyExpensesChart failed:', e); }
     try { renderCashFlowProjection(); } catch(e) { console.warn('renderCashFlowProjection failed:', e); }
-    try { renderTaxSummary(); } catch(e) { console.warn('renderTaxSummary failed:', e); }
+    try { renderTaxPage(); } catch(e) { console.warn('renderTaxPage failed:', e); }
     try { renderTaxBracketEditor(); } catch(e) { console.warn('renderTaxBracketEditor failed:', e); }
-    try { renderDeductibleList(); } catch(e) { console.warn('renderDeductibleList failed:', e); }
-    try { renderTaxProjection(); } catch(e) { console.warn('renderTaxProjection failed:', e); }
     try { renderCalendar(); } catch(e) { console.warn('renderCalendar failed:', e); }
     try { renderEventList(); } catch(e) { console.warn('renderEventList failed:', e); }
+    try { renderTimeSummary(); } catch(e) { console.warn('renderTimeSummary failed:', e); }
     try { renderLists(); } catch(e) { console.warn('renderLists failed:', e); }
     try { renderShopping(); } catch(e) { console.warn('renderShopping failed:', e); }
     try { renderRateTracker(); } catch(e) { console.warn('renderRateTracker failed:', e); }

@@ -129,13 +129,13 @@ const DEFAULT_DATA = {
     payRises: [],
     // Per-job projection settings. Blank dates = no limit; expected hours
     // of 0 = project from that job's logged average instead. Pay cycle
-    // (Theiss only - Avanale and Cinema are fixed, see JOBS): paid
+    // (Thiess only - Avanale and Cinema are fixed, see JOBS): paid
     // payLagDays after the Thu-Wed week ends (0 = the Wednesday itself);
     // fortnightly cycles are lined up from payAnchor (any past payday).
     jobSettings: {
-        job1: { startDate: '', endDate: '', expectedWeeklyHours: 0 },
-        job2: { startDate: '', endDate: '', expectedWeeklyHours: 0 },
-        job3: { startDate: '', endDate: '', expectedWeeklyHours: 0, payFrequency: 'weekly', payLagDays: 0, payAnchor: '' }
+        job1: { startDate: '', endDate: '' },
+        job2: { startDate: '', endDate: '' },
+        job3: { startDate: '', endDate: '' }
     },
     // Investments tab: holdings (symbol, shares, total paid in AUD), last
     // fetched prices and exchange rate, and daily portfolio value history
@@ -183,6 +183,8 @@ const DEFAULT_DATA = {
     assets: [],
     liabilities: [],
     events: [],
+    // Calendar colour groups. Travel and Sleep are built in.
+    calendarGroups: null,
     lists: [],
     pendingShifts: { job1: [], job2: [] },
     homeOfficeLog: []
@@ -230,6 +232,28 @@ function sumExpensesByCategory(expenses) {
         totals[cat] = (totals[cat] || 0) + myAmount(e);
     });
     return totals;
+}
+
+// Calendar colour groups. Travel and Sleep always exist so travel time
+// and sleep can be counted in the time summary.
+const DEFAULT_CALENDAR_GROUPS = [
+    { id: 'avanale', name: 'Avanale', colour: '#3b82f6' },
+    { id: 'cinema', name: 'Bayside Cinemas', colour: '#fb923c' },
+    { id: 'thiess', name: 'Thiess', colour: '#facc15' },
+    { id: 'personal', name: 'Personal', colour: '#a855f7' },
+    { id: 'travel', name: 'Travel', colour: '#22d3ee' },
+    { id: 'sleep', name: 'Sleep', colour: '#6366f1' }
+];
+
+function normalizeCalendarGroups(groups) {
+    if (!Array.isArray(groups)) return DEFAULT_CALENDAR_GROUPS.map(g => ({ ...g }));
+    const out = groups.filter(g => g && g.id).map(g => ({
+        id: String(g.id), name: String(g.name || 'Group'), colour: /^#[0-9a-f]{6}$/i.test(g.colour || '') ? g.colour : '#00d9a3'
+    }));
+    ['travel', 'sleep'].forEach(id => {
+        if (!out.some(g => g.id === id)) out.push({ ...DEFAULT_CALENDAR_GROUPS.find(g => g.id === id) });
+    });
+    return out;
 }
 
 // The part of an expense you pay. A split expense keeps its full cost
@@ -489,6 +513,7 @@ function buildNewYearData(old, newYear) {
         liabilities: copy(old.liabilities),
         renovation: copy(old.renovation),
         events: copy(old.events),
+        calendarGroups: copy(old.calendarGroups),
         lists: copy(old.lists)
     };
 }
@@ -532,9 +557,11 @@ function normalizeAppData(rawData) {
         normalized.budgets = { ...rawData.budgets };
     }
 
-    ['job1', 'job2'].forEach(key => {
+    // Every job is paid weekly on the Wednesday and projected from logged
+    // hours, so older pay-cycle and expected-hours settings are dropped
+    ['job1', 'job2', 'job3'].forEach(key => {
         const s = normalized.jobSettings?.[key];
-        if (s) { delete s.payFrequency; delete s.payLagDays; delete s.payAnchor; }
+        if (s) { delete s.payFrequency; delete s.payLagDays; delete s.payAnchor; delete s.expectedWeeklyHours; }
     });
 
     // Holdings are purchases ("lots") with a US$ price paid per share and a
@@ -618,8 +645,12 @@ function normalizeAppData(rawData) {
         details: e.details || '',
         recurrence: e.recurrence || 'none',
         recurrenceEnd: e.recurrenceEnd || null,
-        skip: Array.isArray(e.skip) ? e.skip.filter(d => typeof d === 'string') : []
+        skip: Array.isArray(e.skip) ? e.skip.filter(d => typeof d === 'string') : [],
+        group: typeof e.group === 'string' ? e.group : '',
+        travelBefore: Math.max(0, Math.round(toNumber(e.travelBefore))),
+        travelAfter: Math.max(0, Math.round(toNumber(e.travelAfter)))
     }));
+    normalized.calendarGroups = normalizeCalendarGroups(normalized.calendarGroups);
 
     normalized.lists = (normalized.lists || []).map(l => ({
         id: l.id || genId(),
