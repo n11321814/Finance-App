@@ -164,7 +164,6 @@
                     <input class="rate-input" id="rateJob1" type="number" step="0.01" onchange="setCurrentRate(1, 'rate', this.value)" />
                     <div class="rate-since" id="rateSinceJob1"></div>
                     <div class="pay-rises" id="payRisesJob1"></div>
-                    <div class="rate-stats" id="job1Stats"></div>
                 </div>
                 <div class="rate-card">
                     <div class="rate-label">Bayside Cinemas</div>
@@ -175,7 +174,6 @@
                         <input class="rate-input" id="phRateJob2" type="number" step="0.01" onchange="setCurrentRate(2, 'ph', this.value)" style="color:var(--amber);" />
                     </div>
                     <div class="pay-rises" id="payRisesJob2"></div>
-                    <div class="rate-stats" id="job2Stats"></div>
                 </div>
                 <div class="rate-card">
                     <div class="rate-label">Thiess</div>
@@ -190,16 +188,29 @@
                         <input class="rate-input" id="job3End" type="date" onchange="updateJobDates()" />
                     </div>
                     <div class="pay-rises" id="payRisesJob3"></div>
-                    <div class="rate-stats" id="job3Stats"></div>
                 </div>
             </div>
         </div>
 
         <div class="card">
             <div class="card-header">
-                <div class="card-title">Income Summary</div>
+                <div class="card-title">Partner Payments</div>
+                <span id="partnerTotal" class="private" style="font-size:12px;color:var(--text-muted);"></span>
             </div>
-            <div class="income-summary-grid" id="incomeSummary"></div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">For food, power, water and internet. Taken off your costs.</div>
+            <div class="form-row">
+                <input type="date" id="partnerDate" style="max-width:140px;" />
+                <input type="number" id="partnerAmount" placeholder="Amount ($)" step="0.01" style="max-width:110px;" />
+                <button class="btn btn-primary" onclick="addPartnerPayment()">+ Add</button>
+            </div>
+            <div class="scroll-y" id="partnerPaymentList" style="max-height:220px;"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">Stats</div>
+            </div>
+            <div id="incomeSummary"></div>
         </div>
     </div>
 
@@ -234,20 +245,6 @@
                 <span id="expenseFilterTotal" class="private" style="font-size:12px;color:var(--text-muted);"></span>
             </div>
             <div class="scroll-y" id="expenseList"></div>
-        </div>
-
-        <div class="card">
-            <div class="card-header">
-                <div class="card-title">Partner Payments</div>
-                <span id="partnerTotal" class="private" style="font-size:12px;color:var(--text-muted);"></span>
-            </div>
-            <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">For food, power, water and internet. Taken off your costs.</div>
-            <div class="form-row">
-                <input type="date" id="partnerDate" style="max-width:140px;" />
-                <input type="number" id="partnerAmount" placeholder="Amount ($)" step="0.01" style="max-width:110px;" />
-                <button class="btn btn-primary" onclick="addPartnerPayment()">+ Add</button>
-            </div>
-            <div class="scroll-y" id="partnerPaymentList" style="max-height:220px;"></div>
         </div>
 
         <div class="card">
@@ -357,9 +354,15 @@
     <!-- TAB: TAX -->
     <div class="tab-content" id="tab-tax">
         <div id="taxPage"></div>
-        <details class="card tax-rates-card">
-            <summary class="card-title">Tax Rates</summary>
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">Tax Brackets</div>
+            </div>
             <div id="taxBracketEditor"></div>
+        </div>
+        <details class="card tax-return-card">
+            <summary><span class="card-title">Tax Return Figures</span><span class="tax-dim">reference figures for lodging · tap to open</span></summary>
+            <div id="taxReturnFigures"></div>
         </details>
         <!-- Full end-of-year report, only shown when printing -->
         <div id="eoySummary" class="eoy-print-only"></div>
@@ -431,6 +434,11 @@
                 <div class="card-header"><div class="card-title">Time Summary</div></div>
                 <div id="calTimeSummary"></div>
             </div>
+            <div>
+            <div class="card">
+                <div class="card-header"><div class="card-title">Sleep</div></div>
+                <div id="calSleepCard"></div>
+            </div>
             <div class="card">
                 <div class="card-header"><div class="card-title">Colour Groups</div></div>
                 <div id="calGroupList"></div>
@@ -439,6 +447,7 @@
                     <button class="btn btn-primary btn-sm" onclick="addCalendarGroup()">+ Add</button>
                 </div>
                 <div class="cal-time-note">Click a colour to change it.</div>
+            </div>
             </div>
         </div>
 
@@ -499,6 +508,7 @@
 <script src="js/tax.js"></script>
 <script src="js/networth.js"></script>
 <script src="js/calendar.js"></script>
+<script src="js/sleep.js"></script>
 <script src="js/lists.js"></script>
 <script src="js/shopping-data.js"></script>
 <script src="js/shared-shopping.js"></script>
@@ -511,6 +521,7 @@
 <script src="js/planning.js"></script>
 <script src="js/summary.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/tab-layout.js"></script>
 <script src="js/context-menu.js"></script>
 <script src="js/app.js"></script>
 

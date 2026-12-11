@@ -62,6 +62,7 @@ function initApp() {
                 setTimeout(() => {
                     renderTaxPage();
                     renderTaxBracketEditor();
+                    renderTaxReturnFigures();
                 }, 50);
             }
             if (tabName === 'expenses') {

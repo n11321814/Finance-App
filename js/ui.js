@@ -3,6 +3,7 @@
 // ================================================================
 
 function updateUI() {
+    try { applyTabLayout(); } catch(e) { console.warn('applyTabLayout failed:', e); }
     try { syncFinancialYear(); } catch(e) { console.warn('syncFinancialYear failed:', e); }
     try { autoAddWeeks(); } catch(e) { console.warn('autoAddWeeks failed:', e); }
     try { syncLoanLiability(); } catch(e) { console.warn('syncLoanLiability failed:', e); }
@@ -31,6 +32,7 @@ function updateUI() {
     try { renderCashFlowProjection(); } catch(e) { console.warn('renderCashFlowProjection failed:', e); }
     try { renderTaxPage(); } catch(e) { console.warn('renderTaxPage failed:', e); }
     try { renderTaxBracketEditor(); } catch(e) { console.warn('renderTaxBracketEditor failed:', e); }
+    try { renderTaxReturnFigures(); } catch(e) { console.warn('renderTaxReturnFigures failed:', e); }
     try { renderCalendar(); } catch(e) { console.warn('renderCalendar failed:', e); }
     try { renderEventList(); } catch(e) { console.warn('renderEventList failed:', e); }
     try { renderTimeSummary(); } catch(e) { console.warn('renderTimeSummary failed:', e); }

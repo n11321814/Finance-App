@@ -223,6 +223,15 @@ function calDayPieces(day) {
             }
         });
     }
+    // Sleep: tonight from bedtime, and the end of last night's sleep
+    for (let k = -1; k <= 0; k++) {
+        const nightDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + k);
+        const n = typeof calSleepNight === 'function' ? calSleepNight(toLocalISODate(nightDay)) : null;
+        if (!n) continue;
+        const off = k * DAY_MIN;
+        const a = Math.max(0, n.bedMin + off), b = Math.min(DAY_MIN, n.wakeMin + off);
+        if (b > a) pieces.push({ kind: 'sleep', night: n.night, sleep: n, start: a, end: b, realStart: a === n.bedMin + off, realEnd: b === n.wakeMin + off });
+    }
     return pieces.map(p => ({ ...p, day: iso }));
 }
 
@@ -242,13 +251,15 @@ function calFindEvent(id) {
 // ----------------------------------------------------------------
 
 function calPushUndo() {
-    calUndoStack.push(JSON.stringify(appData.events || []));
+    calUndoStack.push(JSON.stringify({ events: appData.events || [], sleep: appData.sleep || null }));
     if (calUndoStack.length > 40) calUndoStack.shift();
 }
 
 function calUndo() {
     if (!calUndoStack.length) { setStatus('Nothing to undo', 'error'); return; }
-    appData.events = JSON.parse(calUndoStack.pop());
+    const snap = JSON.parse(calUndoStack.pop());
+    appData.events = snap.events;
+    if (snap.sleep) appData.sleep = snap.sleep;
     calSelected = null;
     calCloseEditor(true);
     updateUI();
@@ -493,6 +504,16 @@ function renderCalendar() {
         const laneOf = new Map(visible.map(v => [v.ev.id + '|' + v.occ, v]));
 
         let blocks = '';
+        // Sleep bands at the back, with grab edges and labels
+        pieces.filter(p => p.kind === 'sleep').forEach(p => {
+            const n = p.sleep;
+            blocks += `<div class="cal-sleep ${n.custom ? 'custom' : ''}" style="top:${y(p.start)}px;height:${(p.end - p.start) * CAL_PX_PER_MIN}px;--c:${calGroupColour('sleep')};">
+                ${p.realStart ? `<div class="sleep-handle top" data-night="${n.night}" data-edge="bed" title="Drag to change bedtime"></div>
+                    <button class="sleep-label" data-night="${n.night}" onclick="calOpenSleepEditor('${n.night}', event.clientX, event.clientY)">Bed ${calTimeLabel(n.bedMin)}</button>` : ''}
+                ${p.realEnd ? `<button class="sleep-label bottom" data-night="${n.night}" onclick="calOpenSleepEditor('${n.night}', event.clientX, event.clientY)">Up ${calTimeLabel(n.wakeMin)} · ${calDuration(n.wakeMin - n.bedMin)}</button>
+                    <div class="sleep-handle bottom" data-night="${n.night}" data-edge="wake" title="Drag to change wake time"></div>` : ''}
+            </div>`;
+        });
         // Travel first so events sit on top
         pieces.filter(p => p.kind === 'travel').forEach(p => {
             const v = laneOf.get(p.ev.id + '|' + p.occ);
@@ -542,6 +563,7 @@ function renderCalendar() {
     }
     if (calEditing) calPositionEditor();
     renderCalendarGroups();
+    if (typeof renderSleepCard === 'function') renderSleepCard();
 }
 
 const RECURRENCE_LABELS = { none: '', daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -586,13 +608,15 @@ function renderCalendarGroups() {
 // booked). Overlapping events each count for their own group.
 function calWeekTime(weekStart) {
     const byGroup = {};
+    let hasEvents = false;   // sleep alone doesn't make a week count in averages
     const marks = [];   // [start, end] in minutes from the start of the week
     for (let i = 0; i < 7; i++) {
         const day = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i);
         calDayPieces(day).forEach(p => {
-            const key = p.kind === 'travel' ? 'travel' : (p.ev.group && calGroup(p.ev.group) ? p.ev.group : '');
+            const key = p.kind === 'travel' ? 'travel' : p.kind === 'sleep' ? 'sleep' : (p.ev.group && calGroup(p.ev.group) ? p.ev.group : '');
             byGroup[key] = (byGroup[key] || 0) + (p.end - p.start);
             marks.push([i * DAY_MIN + p.start, i * DAY_MIN + p.end]);
+            if (p.kind !== 'sleep') hasEvents = true;
         });
     }
     marks.sort((a, b) => a[0] - b[0]);
@@ -601,7 +625,7 @@ function calWeekTime(weekStart) {
         if (a > curE) { booked += curE - curS; curS = a; curE = b; } else curE = Math.max(curE, b);
     });
     booked += curE - curS;
-    return { byGroup, free: 7 * DAY_MIN - booked, empty: !marks.length };
+    return { byGroup, free: 7 * DAY_MIN - booked, empty: !hasEvents };
 }
 
 function renderTimeSummary() {
@@ -658,7 +682,7 @@ function calOpenEditor(id, date, isNew = false) {
         document.body.appendChild(ed);
     }
     const rec = isRecurring(ev);
-    const chips = [{ id: '', name: 'None', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel')]
+    const chips = [{ id: '', name: 'None', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')]
         .map(g => `<button type="button" class="cal-chip ${(ev.group || '') === g.id ? 'on' : ''}" style="--c:${g.colour}" onclick="calSetGroup('${escapeHtml(g.id)}')">${escapeHtml(g.name)}</button>`).join('');
     // A repeating event's editor changes the whole series, so it shows the
     // series' own times. Dragging is how one week gets changed.
@@ -884,6 +908,17 @@ function calAbsMinute(e, baseDate) {
 
 function calPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest('.sleep-label')) return;     // its own click opens the night
+    const handle = e.target.closest('.sleep-handle');
+    if (handle) {
+        calDrag = { mode: 'sleep-' + handle.dataset.edge, night: handle.dataset.night, x0: e.clientX, y0: e.clientY,
+            active: false, touch: e.pointerType !== 'mouse', pointerId: e.pointerId };
+        if (calDrag.touch) calDrag.timer = setTimeout(() => { if (calDrag) { calDrag.active = true; if (navigator.vibrate) navigator.vibrate(10); } }, 280);
+        document.addEventListener('pointermove', calPointerMove);
+        document.addEventListener('pointerup', calPointerUp);
+        document.addEventListener('pointercancel', calPointerCancel);
+        return;
+    }
     const block = e.target.closest('.calendar-event');
     if (block && block.classList.contains('overflow')) return;
     const col = e.target.closest('.calendar-day-col');
@@ -931,6 +966,7 @@ function calPointerDown(e) {
 
 function calDragStart() {
     const d = calDrag;
+    if (d.mode.startsWith('sleep')) return;
     if (d.mode === 'create') {
         d.ghost = document.createElement('div');
         d.ghost.className = 'calendar-event ghost';
@@ -987,6 +1023,18 @@ function calPointerMove(e) {
         calDragStart();
     }
     e.preventDefault();
+    if (d.mode.startsWith('sleep')) {
+        // Minutes from the start of that night's evening
+        const at = calAbsMinute(e, d.night);
+        const n = calSleepNight(d.night) || sleepMinutes(getSleep().bed || '22:00', getSleep().wake || '06:00');
+        let bed = n.bedMin, wake = n.wakeMin;
+        if (d.mode === 'sleep-bed') bed = Math.max(12 * 60, Math.min(at, wake - 60));
+        else wake = Math.max(bed + 60, Math.min(at, DAY_MIN + 18 * 60));
+        const t = m => minutesToTime(((m % DAY_MIN) + DAY_MIN) % DAY_MIN);
+        calSleepPreview = { night: d.night, bed: t(bed), wake: t(wake) };
+        renderCalendar();
+        return;
+    }
     const at = calAbsMinute(e, d.date);
     if (d.mode === 'create') {
         const cur = at === d.anchor ? at + CAL_SNAP : at;
@@ -1012,6 +1060,13 @@ function calPointerUp(e) {
     const d = calDrag;
     if (!d || e.pointerId !== d.pointerId) return;
     calEndDrag();
+    if (d.mode.startsWith('sleep')) {
+        const p = calSleepPreview;
+        calSleepPreview = null;
+        if (d.active && p) setNightSleep(p.night, p.bed, p.wake);
+        else calOpenSleepEditor(d.night, e.clientX, e.clientY);
+        return;
+    }
     if (!d.active) {
         // A plain click
         if (d.mode === 'create') {
@@ -1044,6 +1099,7 @@ function calPointerUp(e) {
 
 function calPointerCancel() {
     const d = calDrag;
+    calSleepPreview = null;
     calEndDrag();
     if (d && d.active) renderCalendar();
 }

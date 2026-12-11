@@ -52,6 +52,9 @@ function hideContextMenu() {
 // ----------------------------------------------------------------
 
 function contextItemsFor(target, e) {
+    // A tab
+    const tab = target.closest('.tabs .tab');
+    if (tab) return tabMenu(tab.dataset.tab);
     // Calendar event
     const ev = target.closest('#calendarGrid .calendar-event:not(.overflow):not(.ghost)');
     if (ev) return calendarEventMenu(ev.dataset.id, ev.dataset.date);
@@ -80,7 +83,7 @@ function calendarEventMenu(id, date) {
     const ev = calFindEvent(id);
     if (!ev) return null;
     const rec = isRecurring(ev);
-    const groups = [{ id: '', name: 'No group', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel')];
+    const groups = [{ id: '', name: 'No group', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')];
     const setGroup = gid => () => { calPushUndo(); ev.group = gid; updateUI(); };
     return [
         { label: 'Edit', action: () => { calSelected = { id, date }; renderCalendar(); calOpenEditor(id, date); } },
@@ -110,6 +113,7 @@ function calendarSlotMenu(date, min) {
             calOpenEditor(ev.id, date, true);
         } },
         calClipboard ? { label: `Paste "${calClipboard.title}" here`, hint: 'Ctrl+V', action: () => calPaste(date, min) } : null,
+        { label: 'Sleep for this night', action: () => calOpenSleepEditor(min < 12 * 60 ? calAddDays(date, -1) : date, lastCtxX, lastCtxY) },
         'sep',
         { label: 'Copy this week to next', action: () => calCopyWeekToNext() },
         calUndoStack.length ? { label: 'Undo', hint: 'Ctrl+Z', action: () => calUndo() } : null
@@ -210,6 +214,8 @@ function listItemMenu(listId, itemId) {
 // Wiring
 // ----------------------------------------------------------------
 
+let lastCtxX = 0, lastCtxY = 0;
+
 function initContextMenus() {
     if (typeof document === 'undefined' || !document.addEventListener) return;
     document.addEventListener('contextmenu', e => {
@@ -220,6 +226,7 @@ function initContextMenus() {
         const editing = (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && document.activeElement === t
             && !t.closest('.shift-chip');
         if (editing) { hideContextMenu(); return; }
+        lastCtxX = e.clientX; lastCtxY = e.clientY;
         const items = contextItemsFor(t, e);
         if (!items) { hideContextMenu(); return; }
         e.preventDefault();

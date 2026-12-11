@@ -131,18 +131,38 @@ function renderDeductibleList() {}
 
 function renderTaxBracketEditor() {
     const container = document.getElementById('taxBracketEditor');
-    if (!container) return;
     const brackets = getTaxBrackets();
+    
+    const rateClasses = ['rate-0', 'rate-1', 'rate-2', 'rate-3', 'rate-4'];
+    
     container.innerHTML = `
-        <div class="tax-bracket-head"><span>From</span><span>To</span><span>Rate %</span></div>
-        ${brackets.map((b, idx) => `
-            <div class="tax-bracket-row">
-                <input class="bracket-input" type="number" step="100" value="${b.min}" onchange="updateTaxBracketMin(${idx}, this.value)">
-                ${idx === brackets.length - 1 ? '<span class="tax-dim">and up</span>'
-                    : `<input class="bracket-input" type="number" step="100" value="${b.max}" onchange="updateTaxBracketMax(${idx}, this.value)">`}
-                <input class="bracket-input" type="number" step="0.1" value="${(b.rate * 100).toFixed(1)}" onchange="updateTaxBracketRate(${idx}, this.value)">
-            </div>`).join('')}
-        <div class="tax-empty">Medicare levy and the low income offset are added automatically.</div>`;
+        ${brackets.map((b, idx) => {
+            const isLast = idx === brackets.length - 1;
+            return `
+                <div class="tax-bracket-row">
+                    <span style="color:var(--text-muted);font-size:11px;min-width:30px;">From</span>
+                    <input class="bracket-input" type="number" step="100" value="${b.min}" 
+                           onchange="updateTaxBracketMin(${idx}, this.value)" style="width:80px;min-width:70px;">
+                    <span class="bracket-arrow">→</span>
+                    ${isLast ? 
+                        `<span style="display:inline-flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px;width:80px;min-width:70px;">∞</span>` :
+                        `<input class="bracket-input" type="number" step="100" value="${b.max}" 
+                                onchange="updateTaxBracketMax(${idx}, this.value)" style="width:80px;min-width:70px;">
+                        `
+                    }
+                    <span style="color:var(--text-muted);font-size:11px;margin-left:4px;">Rate:</span>
+                    <input class="bracket-input rate-input ${rateClasses[idx % rateClasses.length]}" 
+                           type="number" step="0.1" value="${(b.rate * 100).toFixed(1)}" 
+                           onchange="updateTaxBracketRate(${idx}, this.value)">
+                    <span style="color:var(--text-secondary);font-size:12px;">%</span>
+                    <span class="bracket-desc">${escapeHtml(b.description || '')}</span>
+                </div>
+            `;
+        }).join('')}
+        <div style="margin-top:12px;font-size:11px;color:var(--text-muted);">
+            💡 Medicare (2%, none below ~$27k, phased in above that) and the low income tax offset are applied separately. The last bracket extends to infinity.
+        </div>
+    `;
 }
 
 function updateTaxBracketMin(index, value) {
@@ -164,4 +184,120 @@ function updateTaxBracketRate(index, value) {
     if (isNaN(rate) || rate < 0) return;
     appData.taxBrackets[index].rate = rate;
     updateUI();
+}
+
+// ================================================================
+// TAX RETURN FIGURES - reference numbers for lodging, folded away.
+// Estimates from what's logged here, not a substitute for your
+// income statements in myGov.
+// ================================================================
+
+// 2026–27 figures (ATO). Other years use these with a note.
+const TAX_YEAR_FIGURES = {
+    2027: {
+        superRate: 0.12, concessionalCap: 32500,
+        // HELP compulsory repayment (marginal from 2025–26)
+        help: { min: 69528, mid: 129717, midBase: 9028.35, top: 186050 }
+    }
+};
+
+function taxYearFigures() {
+    const year = FY_END.getFullYear();
+    return { ...(TAX_YEAR_FIGURES[year] || TAX_YEAR_FIGURES[2027]), exact: !!TAX_YEAR_FIGURES[year] };
+}
+
+// Estimated compulsory HELP repayment on a repayment income
+function helpRepayment(income) {
+    const h = taxYearFigures().help;
+    if (income <= h.min) return 0;
+    if (income <= h.mid) return (income - h.min) * 0.15;
+    if (income <= h.top) return h.midBase + (income - h.mid) * 0.17;
+    return income * 0.10;
+}
+
+function getTaxReturnFigures() {
+    const t = getTaxPicture();
+    const fig = taxYearFigures();
+    // Pay by employer, counted by payday like income statements
+    const paid = {}, expected = {};
+    getPayEvents().filter(e => e.payDate >= FY_START && e.payDate <= FY_END).forEach(e => {
+        const into = e.actual ? paid : expected;
+        into[e.jobId] = (into[e.jobId] || 0) + e.amount;
+    });
+    const employers = JOBS.map(j => ({ name: j.name, paid: paid[j.id] || 0, expected: (paid[j.id] || 0) + (expected[j.id] || 0) }))
+        .filter(e => e.expected > 0);
+    // Marginal rate and room left in the bracket
+    const brackets = getTaxBrackets();
+    const bracket = brackets.find(b => t.taxable <= b.max) || brackets[brackets.length - 1];
+    const toNext = bracket.max === Infinity ? null : bracket.max - t.taxable;
+    const nextRate = brackets[brackets.indexOf(bracket) + 1]?.rate;
+    // Deductions
+    const items = (appData.expenses || []).filter(e => e.deductible && isInFY(e.date));
+    const largest = items.reduce((m, e) => (!m || myAmount(e) > myAmount(m) ? e : m), null);
+    const wfhHours = (appData.homeOfficeLog || []).filter(e => isInFY(e.date)).reduce((s, e) => s + (e.hours || 0), 0);
+    const superPaid = t.paid * fig.superRate, superYear = t.income * fig.superRate;
+    const endYear = FY_END.getFullYear();
+    return {
+        t, fig, employers, bracket, toNext, nextRate,
+        deductionItems: items.length, largest, wfhHours,
+        superPaid, superYear, capLeft: Math.max(0, fig.concessionalCap - superYear),
+        help: helpRepayment(t.taxable),
+        dates: { fyEnd: `30 June ${endYear}`, taxReady: `14 July ${endYear}`, lodge: `31 October ${endYear}` }
+    };
+}
+
+function renderTaxReturnFigures() {
+    const el = document.getElementById('taxReturnFigures');
+    if (!el) return;
+    const f = getTaxReturnFigures();
+    const t = f.t;
+    const $ = n => (n < 0 ? '-$' : '$') + Math.round(Math.abs(n)).toLocaleString('en-AU');
+    const pct = r => (r * 100).toFixed(r * 100 % 1 ? 1 : 0) + '%';
+    const row = (label, value, note = '') => `<div class="stat-row"><span>${label}${note ? ` <span class="tax-dim">${note}</span>` : ''}</span><span class="private">${value}</span></div>`;
+    const section = (title, body) => body ? `<section class="trf-section"><h4>${title}</h4>${body}</section>` : '';
+    const yearNote = f.fig.exact ? '' : ' (2026–27 figures)';
+    const cgt = t.cgt;
+
+    el.innerHTML = `
+        <div class="trf-grid">
+            ${section('Salary and wages', f.employers.map(e => row(escapeHtml(e.name), t.yearOver ? $(e.paid) : `${$(e.paid)} <span class="tax-dim">/ ${$(e.expected)}</span>`)).join('')
+                + row('Total', t.yearOver ? $(t.income) : `${$(t.paid)} <span class="tax-dim">/ ${$(t.income)}</span>`)
+                + (t.yearOver ? '' : '<div class="tax-dim trf-note">Paid so far / expected for the year, by payday. Check against your income statements.</div>'))}
+            ${section('Tax', [
+                row('Taxable income', $(t.taxable)),
+                row('Tax before offsets', $(t.tax.grossTax)),
+                t.tax.lito ? row('Low income tax offset', '-' + $(t.tax.lito)) : '',
+                row('Medicare levy', $(t.tax.medicare), '2%'),
+                row('Total tax', $(t.tax.total)),
+                row('Average per week', $(t.tax.total / 52)),
+                row('Effective rate', pct(t.effectiveRate)),
+                row('Marginal rate', pct(f.bracket.rate), 'on your next dollar'),
+                f.toNext !== null && f.nextRate !== undefined ? row(`Until the ${pct(f.nextRate)} bracket`, $(f.toNext)) : ''
+            ].join(''))}
+            ${section('Deductions', t.deductions
+                ? row('Total claimed', $(t.deductions)) + row('Items', String(f.deductionItems))
+                  + (f.largest ? row('Largest', `${$(myAmount(f.largest))}`, escapeHtml(f.largest.description || f.largest.category || '')) : '')
+                  + row('Tax saved', $(t.deductions * f.bracket.rate), 'roughly, at your marginal rate')
+                  + (f.wfhHours ? row('Work from home hours', `${f.wfhHours}h · ${$(f.wfhHours * 0.70)}`, '70c an hour') : '')
+                : '<div class="tax-dim">None marked deductible yet</div>')}
+            ${section('Super' + yearNote, [
+                row('Employer super so far', $(f.superPaid), pct(f.fig.superRate) + ' of pay'),
+                row('Expected for the year', $(f.superYear)),
+                row('Concessional cap', $(f.fig.concessionalCap)),
+                row('Room under the cap', $(f.capLeft), 'for extra pre-tax contributions')
+            ].join(''))}
+            ${cgt.sales.length || cgt.lossCarriedForward ? section('Capital gains', [
+                cgt.shortGains ? row('Gains, held under 12 months', $(cgt.shortGains)) : '',
+                cgt.longGains ? row('Gains, held over 12 months', $(cgt.longGains)) : '',
+                cgt.losses ? row('Losses', '-' + $(cgt.losses)) : '',
+                row('Net capital gain', $(cgt.netCapitalGain), cgt.longGains ? 'after the 50% discount' : ''),
+                cgt.lossCarriedForward ? row('Loss to carry forward', $(cgt.lossCarriedForward)) : ''
+            ].join('')) : ''}
+            ${section('HELP debt' + yearNote, row('Compulsory repayment', $(f.help), 'if you have a HELP debt')
+                + `<div class="tax-dim trf-note">${f.help ? '15c per dollar over ' + $(f.fig.help.min) + ', worked out on taxable income' : 'Nothing to repay below ' + $(f.fig.help.min)}</div>`)}
+            ${section('Key dates', row('Financial year ends', f.dates.fyEnd)
+                + row('Income statements ready', f.dates.taxReady, 'usually')
+                + row('Lodge yourself by', f.dates.lodge))}
+        </div>
+        <div class="tax-dim trf-note">Estimates from what's logged here. Your income statements in myGov are the real figures.</div>`;
 }

@@ -1597,7 +1597,7 @@ body.privacy :is(
     #avgWeeklyIncome, #weeklyDisposable, #projectedIncome, #netWorth,
     #cashFlowProjection, #actualSnapshot,
     #incomeList, #incomeSummary,
-    #rateJob1, #job1Stats, #rateJob2, #phRateJob2, #job2Stats, #rateJob3, #job3Stats,
+    #rateJob1, #rateJob2, #phRateJob2, #rateJob3,
     #loanInitial, #loanCurrentBalance, #offsetBalance, #loanDetails, #payoffSummary, #loanLineGraph,
     #assetValue, #liabilityValue, #assetList, #liabilityList, #totalAssets, #totalLiabilities, #netWorthSummary,
     .private
@@ -2106,10 +2106,6 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; }
 .tax-rates-card summary::after { content: ' ▸'; color: var(--text-muted); }
 .tax-rates-card[open] summary::after { content: ' ▾'; }
 .tax-rates-card[open] summary { margin-bottom: 12px; }
-.tax-bracket-head, .tax-bracket-card .tax-bracket-row { display: grid; grid-template-columns: 1fr 1fr 90px; gap: 8px; }
-.tax-bracket-head { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); margin-bottom: 6px; }
-#taxBracketEditor .tax-bracket-row { display: grid; grid-template-columns: 1fr 1fr 90px; gap: 8px; align-items: center; margin-bottom: 6px; }
-#taxBracketEditor .bracket-input { width: 100%; min-width: 0; }
 
 /* Pay rate cards */
 .rate-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
@@ -2181,3 +2177,72 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; }
 .ctx-swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; background: var(--c); cursor: pointer; padding: 0; }
 .ctx-swatch.on { border-color: var(--ink); }
 .week-now { white-space: nowrap; }
+
+/* Income stats */
+.stat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.stat-tile { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.stat-tile .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
+.stat-tile .value { font-family: var(--display); font-size: 20px; font-weight: 700; color: var(--ink); margin: 4px 0 2px; }
+.stat-tile .sub { font-size: 11px; color: var(--text-muted); }
+.job-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.job-stat { border: 1px solid var(--line); border-top: 3px solid var(--job); border-radius: 8px; padding: 12px 14px; }
+.job-stat.job1 { --job: var(--signal-blue); }
+.job-stat.job2 { --job: var(--signal-purple); }
+.job-stat.job3 { --job: var(--mint); }
+.job-stat-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; color: var(--ink); margin-bottom: 6px; }
+.job-stat-head span:last-child { font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.stat-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.stat-row:last-child { border-bottom: none; }
+.stat-row > span:first-child { color: var(--text-secondary); }
+.stat-row > span:last-child { font-family: var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
+.stat-row .tax-dim { font-size: 11px; }
+
+/* Tax return figures (folded) */
+.tax-return-card summary { display: flex; align-items: baseline; gap: 12px; cursor: pointer; list-style: none; }
+.tax-return-card summary::-webkit-details-marker { display: none; }
+.tax-return-card summary::before { content: '▸'; color: var(--text-muted); font-size: 12px; }
+.tax-return-card[open] summary::before { content: '▾'; }
+.tax-return-card[open] summary { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.trf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px 28px; }
+.trf-section h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--c-cyan); }
+.trf-note { font-size: 11px; margin-top: 6px; }
+
+/* Tabs you can drag and rename */
+.tab[draggable="true"] { cursor: pointer; }
+.tab.dragging { opacity: 0.4; }
+.tab.drop-before { box-shadow: inset 0 2px 0 var(--mint); }
+.tab.drop-after { box-shadow: inset 0 -2px 0 var(--mint); }
+.tab-name.editing { outline: 1px solid var(--mint); border-radius: 3px; padding: 0 4px; color: var(--ink); cursor: text; }
+@media (max-width: 860px) {
+    .tab.drop-before { box-shadow: inset 2px 0 0 var(--mint); }
+    .tab.drop-after { box-shadow: inset -2px 0 0 var(--mint); }
+}
+
+/* Sleep bands on the calendar */
+.cal-sleep {
+    position: absolute; left: 0; right: 0; z-index: 0; pointer-events: none;
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+    border-left: 3px solid color-mix(in srgb, var(--c) 70%, transparent);
+}
+.cal-sleep.custom { background: color-mix(in srgb, var(--c) 24%, transparent); }
+.sleep-handle { position: absolute; left: 0; right: 0; height: 8px; cursor: ns-resize; pointer-events: auto; z-index: 3; }
+.sleep-handle.top { top: -4px; border-top: 2px solid color-mix(in srgb, var(--c) 80%, transparent); }
+.sleep-handle.bottom { bottom: -4px; border-bottom: 2px solid color-mix(in srgb, var(--c) 80%, transparent); }
+@media (hover: none) { .sleep-handle { height: 16px; } .sleep-handle.top { top: -8px; } .sleep-handle.bottom { bottom: -8px; } }
+.sleep-label {
+    position: absolute; left: 4px; pointer-events: auto; z-index: 4; cursor: pointer;
+    font: inherit; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: none;
+    background: var(--c); color: #fff; white-space: nowrap; max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis;
+}
+.sleep-label { top: 4px; }
+.sleep-label.bottom { top: auto; bottom: 4px; }
+.sleep-usual { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.sleep-usual label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.sleep-usual input { width: 120px; }
+.sleep-len { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.sleep-old { font-size: 12px; color: var(--amber); margin-top: 8px; }
+.sleep-ed-title { font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+.sleep-ed-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-muted); flex: 1; }
+.sleep-ed-field input { margin-bottom: 0; }
+.sleep-editor .cal-ed-row { margin-bottom: 8px; align-items: flex-end; }
+.cal-lower > div > .card + .card { margin-top: 20px; }

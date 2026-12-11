@@ -16,7 +16,7 @@ const vm = require('vm');
 
 const JS_DIR = path.join(__dirname, '..', 'js');
 const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js',
-    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'context-menu.js'];
+    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
 
 // Data as the app would store it (normalised), for seeding the fake database
 function normalizeForTest(app, raw) {
@@ -361,7 +361,107 @@ function contextMenuTests() {
         app.load(raw);
         const items = app.run("calendarEventMenu('r', '2026-10-26')");
         ok(labels(items).includes('Delete this week') && !labels(items).includes('Copy to next week'), 'repeats already');
-        ok(items.some(i => i && i.swatches && i.swatches.length >= 6), 'colour row');
+        ok(items.some(i => i && i.swatches && i.swatches.length >= 5 && !i.swatches.some(w => w.title === 'Sleep')), 'colour row');
+    });
+}
+
+
+// ---------- tax return figures, income stats ----------
+function taxReturnTests() {
+    const app = makeApp('2026-10-29T09:00:00+10:00');
+    test('HELP repayment: 15c over $69,528, then 17c, then 10% of all', () => {
+        app.load(sampleData());
+        near(app.run('helpRepayment(80000)'), 1570.80, 0.01);
+        eq(app.run('helpRepayment(60000)'), 0);
+        near(app.run('helpRepayment(140000)'), 9028.35 + (140000 - 129717) * 0.17, 0.01);
+        near(app.run('helpRepayment(200000)'), 20000, 0.01);
+    });
+    test('Tax return figures: employer pay adds up, super at 12%', () => {
+        app.load(sampleData());
+        const f = app.run('getTaxReturnFigures()');
+        near(f.employers.reduce((t, e) => t + e.expected, 0), f.t.income, 0.01, 'employers total');
+        near(f.superYear, f.t.income * 0.12, 0.01);
+        eq(f.dates.lodge, '31 October 2027');
+        const html = strip(app.els.taxReturnFigures.innerHTML);
+        ok(/Salary and wages/.test(html) && /Marginal rate/.test(html) && /HELP/.test(html), html.slice(0, 300));
+    });
+    test('Income stats: totals match the logged weeks', () => {
+        app.load(sampleData());
+        const st = app.run('getIncomeStats()');
+        near(st.pay, app.run("getTotalIncome(appData.income.filter(w => w.date <= toLocalISODate(getThursdayThisWeek())))"), 0.01);
+        near(st.jobs.reduce((t, j) => t + j.pay, 0), st.pay, 0.01, 'jobs add up');
+        ok(/Busiest week/.test(strip(app.els.incomeSummary.innerHTML)));
+    });
+}
+
+
+// ---------- tab order and names ----------
+function tabLayoutTests() {
+    const app = makeApp('2026-10-29T09:00:00+10:00');
+    test('Tabs: move, rename, reset, and carried into a new year', () => {
+        app.load(sampleData());
+        app.run("moveTab('calendar', -6)");
+        eq(app.run('getTabLayout().order[0]'), 'calendar');
+        app.run("moveTab('calendar', 1)");
+        eq(app.run('getTabLayout().order.slice(0, 2).join()'), 'dashboard,calendar');
+        app.run("renameTab('rates', 'Loans')");
+        eq(app.run("tabName('rates')"), 'Loans');
+        app.run("renameTab('tax', 'Tax')");
+        ok(app.run("!('tax' in getTabLayout().names)"), 'default name not stored');
+        eq(app.run("buildNewYearData(appData, 2027).tabLayout.names.rates"), 'Loans');
+        app.run('resetTabLayout()');
+        eq(app.run("tabName('rates')"), 'Home Loans');
+    });
+    test('Tabs: unknown or missing tabs are tidied up', () => {
+        const n = app.run("normalizeTabLayout({ order: ['tax', 'nope', 'tax'], names: { nope: 'x', income: '  Pay  ' } })");
+        eq(n.order[0], 'tax'); eq(n.order.length, 12); eq(n.names.income, 'Pay'); ok(!n.names.nope);
+    });
+}
+
+
+// ---------- sleep routine ----------
+function sleepTests() {
+    const app = makeApp('2026-12-09T09:00:00+10:00');   // week Mon 7 - Sun 13 Dec
+    const withSleep = sl => { const raw = sampleData(); raw.events = []; raw.sleep = sl; return raw; };
+    const sleepPieces = d => app.run(`calDayPieces(parseLocalDate('${d}')).filter(p => p.kind === 'sleep').map(p => p.night + ':' + p.start + '-' + p.end)`);
+    test('Sleep: usual times show every night, across midnight', () => {
+        app.load(withSleep({ bed: '22:30', wake: '06:30' }));
+        const tue = sleepPieces('2026-12-08');
+        ok(tue.includes('2026-12-07:0-390') && tue.includes('2026-12-08:1350-1440'), tue.join(' '));
+    });
+    test('Sleep: one night changed, the rest stay usual', () => {
+        app.load(withSleep({ bed: '22:30', wake: '06:30' }));
+        app.run("setNightSleep('2026-12-08', '00:30', '08:00')");
+        const n = app.run("calSleepNight('2026-12-08')");
+        eq([n.bedMin, n.wakeMin, n.custom].join(), '1470,1920,true');
+        eq(app.run("calSleepNight('2026-12-09').bed"), '22:30');
+        ok(sleepPieces('2026-12-09').includes('2026-12-08:30-480'), 'after-midnight bedtime lands the next day');
+        app.run("resetNightSleep('2026-12-08')");
+        ok(!app.run("calSleepNight('2026-12-08').custom"));
+    });
+    test('Sleep: skip a night, make a night usual, undo', () => {
+        app.load(withSleep({ bed: '22:00', wake: '06:00' }));
+        app.run("skipNightSleep('2026-12-10')");
+        eq(app.run("calSleepNight('2026-12-10')"), null);
+        app.run("setNightSleep('2026-12-11', '23:00', '07:00'); useNightAsUsual('2026-12-11')");
+        eq(app.run("getSleep().bed + '-' + getSleep().wake"), '23:00-07:00');
+        app.run('calUndo()');
+        eq(app.run("getSleep().bed"), '22:00', 'undo restores');
+    });
+    test('Sleep: counted in the time summary', () => {
+        app.load(withSleep({ bed: '22:00', wake: '06:00' }));
+        const w = app.run('calWeekTime(getWeekStart(0))');
+        // Mon-Sun nights: Mon morning gets Sun night's 6h, Sun night 2h is in the week
+        eq(w.byGroup.sleep, 7 * 8 * 60);
+    });
+    test('Sleep: old sleep events can be removed, keeping their times', () => {
+        const raw = withSleep(null);
+        raw.events = [{ id: 's', title: 'Sleep', date: '2026-12-01', startTime: '22:15', endTime: '06:15', recurrence: 'daily', group: 'sleep' }];
+        app.load(raw);
+        ok(/sleep event/.test(app.els.calSleepCard.innerHTML));
+        app.run('removeOldSleepEvents()');
+        eq(app.run('appData.events.length'), 0);
+        eq(app.run("getSleep().bed + '-' + getSleep().wake"), '22:15-06:15');
     });
 }
 
@@ -1907,6 +2007,9 @@ calendarTests();
 calendarTimeTests();
 weekEntryTests();
 contextMenuTests();
+taxReturnTests();
+tabLayoutTests();
+sleepTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

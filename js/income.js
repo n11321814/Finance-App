@@ -239,10 +239,7 @@ function getRatePeriods(jobId) {
 }
 
 function renderRates() {
-    const projection = getFYIncomeProjection();
     JOBS.forEach(job => {
-        const key = 'job' + job.id;
-        const avg = getJobAverages(job.id);
         const { periods, current } = getRatePeriods(job.id);
         const cur = periods[current];
         document.getElementById('rateJob' + job.id).value = cur.rate || 0;
@@ -251,8 +248,6 @@ function renderRates() {
         const since = document.getElementById('rateSinceJob' + job.id);
         if (since) since.innerHTML = cur.from
             ? `Since ${calShortDate(cur.from)} <button class="link-btn" onclick="deletePayRise('${escapeHtml(cur.id)}')" title="Remove this pay rise">undo</button>` : '';
-        document.getElementById(key + 'Stats').textContent =
-            `${avg.weeklyHours.toFixed(1)} h/wk avg · $${Math.round(projection.byJob[job.id] || 0).toLocaleString('en-AU')} this FY`;
         renderPayRises(job.id);
     });
     const thiess = getJobSettings(3);
@@ -621,33 +616,97 @@ function changeWeekDatePrompt(weekIdx) {
 // INCOME SUMMARY
 // ================================================================
 
+// Interesting numbers about your work this year: overall, then by job.
+// Only weeks up to this one count (future weeks are still empty).
+function getIncomeStats() {
+    const thisWeek = toLocalISODate(getThursdayThisWeek());
+    const weeks = (appData.income || []).filter(w => w.date <= thisWeek);
+    const worked = weeks.filter(w => (w.shifts || []).some(sh => sh.hours > 0));
+    const all = [];
+    worked.forEach(w => (w.shifts || []).forEach(sh => all.push({ ...sh, week: w.date, pay: shiftPay(sh, w.date) })));
+    const sum = (arr, k) => arr.reduce((t, x) => t + (x[k] || 0), 0);
+    const weekTotals = worked.map(w => {
+        const sh = all.filter(x => x.week === w.date);
+        return { date: w.date, hours: sum(sh, 'hours'), pay: sum(sh, 'pay') };
+    });
+    const best = (arr, k) => arr.reduce((m, x) => (!m || x[k] > m[k] ? x : m), null);
+    const hours = sum(all, 'hours'), pay = sum(all, 'pay');
+    // Recent trend: last 4 worked weeks against the year's average
+    const recent = weekTotals.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+    const ph = all.filter(x => x.ph);
+    const phExtra = ph.reduce((t, x) => t + x.pay - jobRate(x.job, x.week, false) * x.hours, 0);
+    const projection = getFYIncomeProjection();
+
+    const jobs = JOBS.map(job => {
+        const js = all.filter(x => x.job === job.id);
+        const jDates = [...new Set(js.map(x => x.week))];
+        const jHours = sum(js, 'hours'), jPay = sum(js, 'pay');
+        const jWeekTotals = jDates.map(d => ({ date: d, hours: sum(js.filter(x => x.week === d), 'hours') }));
+        return {
+            job, shifts: js.length, hours: jHours, pay: jPay, weeks: jDates.length,
+            avgWeekHours: jDates.length ? jHours / jDates.length : 0, avgWeekPay: jDates.length ? jPay / jDates.length : 0,
+            avgShift: js.length ? jHours / js.length : 0, perHour: jHours ? jPay / jHours : 0,
+            share: pay ? jPay / pay : 0, projected: projection.byJob[job.id] || 0,
+            rate: jobRate(job.id), busiest: best(jWeekTotals, 'hours'),
+            phShifts: js.filter(x => x.ph).length
+        };
+    }).filter(j => j.shifts || j.projected);
+
+    return {
+        hours, pay, shifts: all.length, weeksWorked: worked.length, weeksEmpty: weeks.length - worked.length,
+        avgWeekHours: worked.length ? hours / worked.length : 0, avgWeekPay: worked.length ? pay / worked.length : 0,
+        perHour: hours ? pay / hours : 0, avgShift: all.length ? hours / all.length : 0,
+        busiest: best(weekTotals, 'hours'), bestPaid: best(weekTotals, 'pay'),
+        recentHours: recent.length ? sum(recent, 'hours') / recent.length : 0,
+        phShifts: ph.length, phExtra, projected: projection.annual,
+        jobs
+    };
+}
+
 function renderIncomeSummary() {
     const container = document.getElementById('incomeSummary');
-    const weeks = getWeeksLogged();
-
-    const totalHours = (appData.income || []).reduce((sum, w) => sum + (w.shifts || []).reduce((s, sh) => s + sh.hours, 0), 0);
-    const totalIncome = getTotalIncome();
-    const projection = getFYIncomeProjection();
-    const avgHours = totalHours / weeks;
-    const avgWeeklyIncome = totalIncome / weeks;
+    if (!container) return;
+    const st = getIncomeStats();
+    const $ = n => '$' + Math.round(n).toLocaleString('en-AU');
+    const $2 = n => '$' + n.toFixed(2);
+    const h = n => (+n.toFixed(1)).toLocaleString('en-AU') + 'h';
+    const wk = d => d ? `week of ${parseLocalDate(d).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}` : '';
+    const tile = (label, value, sub = '') => `
+        <div class="stat-tile"><div class="label">${label}</div><div class="value private">${value}</div>${sub ? `<div class="sub private">${sub}</div>` : ''}</div>`;
+    if (!st.shifts) {
+        container.innerHTML = '<div class="empty-state"><div class="message">Log some shifts and your stats show here</div></div>';
+        return;
+    }
+    const trend = st.avgWeekHours ? (st.recentHours - st.avgWeekHours) / st.avgWeekHours : 0;
+    const trendText = Math.abs(trend) < 0.05 ? 'about your usual' : `${Math.round(Math.abs(trend) * 100)}% ${trend > 0 ? 'more' : 'less'} than usual`;
+    const row = (label, value) => `<div class="stat-row"><span>${label}</span><span class="private">${value}</span></div>`;
 
     container.innerHTML = `
-        <div class="income-summary-item">
-            <div class="label">Total Hours Worked</div>
-            <div class="value">${totalHours.toFixed(1)}</div>
+        <div class="stat-tiles">
+            ${tile('Pay so far', $(st.pay), `${h(st.hours)} over ${st.weeksWorked} weeks`)}
+            ${tile('Average week', $(st.avgWeekPay), h(st.avgWeekHours))}
+            ${tile('Per hour', $2(st.perHour), 'across all jobs')}
+            ${tile('Last 4 weeks', h(st.recentHours) + '/wk', trendText)}
+            ${tile('Busiest week', st.busiest ? h(st.busiest.hours) : '—', wk(st.busiest?.date))}
+            ${tile('Best paid week', st.bestPaid ? $(st.bestPaid.pay) : '—', wk(st.bestPaid?.date))}
+            ${tile('Shifts', String(st.shifts), `${h(st.avgShift)} on average`)}
+            ${tile('Expected this FY', $(st.projected), 'logged plus weeks to come')}
+            ${st.phShifts ? tile('Public holidays', `${st.phShifts} shift${st.phShifts === 1 ? '' : 's'}`, `${$(st.phExtra)} extra`) : ''}
+            ${st.weeksEmpty ? tile('Weeks off', String(st.weeksEmpty), 'no shifts logged') : ''}
         </div>
-        <div class="income-summary-item">
-            <div class="label">Average Weekly Hours</div>
-            <div class="value">${avgHours.toFixed(1)}</div>
-        </div>
-        <div class="income-summary-item">
-            <div class="label">Average Weekly Income</div>
-            <div class="value" style="color:var(--green);">$${avgWeeklyIncome.toFixed(0)}</div>
-        </div>
-        <div class="income-summary-item" style="grid-column: span 1;">
-            <div class="label">Projected EOFY Income</div>
-            <div class="value" style="color:var(--blue);font-size:22px;">$${projection.annual.toFixed(0)}</div>
-            <div class="label" style="margin-top:4px;">$${projection.actualToDate.toFixed(0)} logged + $${projection.projectedRemaining.toFixed(0)} expected (by payday)</div>
-        </div>
-    `;
+        <div class="job-stats">
+            ${st.jobs.map(j => `
+                <div class="job-stat job${j.job.id}">
+                    <div class="job-stat-head"><span>${escapeHtml(j.job.name)}</span><span class="private">${Math.round(j.share * 100)}% of pay</span></div>
+                    ${row('Pay so far', $(j.pay))}
+                    ${row('Hours', h(j.hours))}
+                    ${row('Average week', `${h(j.avgWeekHours)} · ${$(j.avgWeekPay)}`)}
+                    ${row('Shifts', `${j.shifts} · ${h(j.avgShift)} each`)}
+                    ${row('Effective hourly', $2(j.perHour))}
+                    ${row('Rate now', $2(j.rate))}
+                    ${j.busiest ? row('Busiest week', `${h(j.busiest.hours)} · ${wk(j.busiest.date)}`) : ''}
+                    ${j.phShifts ? row('Public holiday shifts', String(j.phShifts)) : ''}
+                    ${row('Expected this FY', $(j.projected))}
+                </div>`).join('')}
+        </div>`;
 }

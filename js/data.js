@@ -185,6 +185,8 @@ const DEFAULT_DATA = {
     events: [],
     // Calendar colour groups. Travel and Sleep are built in.
     calendarGroups: null,
+    // Usual bedtime and wake time, plus nights changed one at a time
+    sleep: null,
     lists: [],
     pendingShifts: { job1: [], job2: [] },
     homeOfficeLog: []
@@ -514,6 +516,8 @@ function buildNewYearData(old, newYear) {
         renovation: copy(old.renovation),
         events: copy(old.events),
         calendarGroups: copy(old.calendarGroups),
+        tabLayout: copy(old.tabLayout),
+        sleep: copy(old.sleep),
         lists: copy(old.lists)
     };
 }
@@ -651,6 +655,8 @@ function normalizeAppData(rawData) {
         travelAfter: Math.max(0, Math.round(toNumber(e.travelAfter)))
     }));
     normalized.calendarGroups = normalizeCalendarGroups(normalized.calendarGroups);
+    if (normalized.tabLayout) normalized.tabLayout = normalizeTabLayout(normalized.tabLayout);
+    normalized.sleep = normalizeSleep(normalized.sleep);
 
     normalized.lists = (normalized.lists || []).map(l => ({
         id: l.id || genId(),
