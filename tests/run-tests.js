@@ -465,6 +465,28 @@ function sleepTests() {
     });
 }
 
+
+// ---------- every script from the same build ----------
+function buildStampTests() {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const build = (html.match(/window\.APP_BUILD = '([^']*)'/) || [])[1];
+    const listed = ((html.match(/window\.APP_SCRIPTS = \[([^\]]*)\]/) || [])[1] || '').match(/'[^']+'/g) || [];
+    const tags = [...html.matchAll(/<script src="js\/([\w\-]+\.js)\?v=([^"]+)"/g)];
+    test('Build: index.html has a build id and lists every app script', () => {
+        ok(build && build.length > 6, 'build id');
+        const appTags = tags.map(m => m[1]).filter(n => n !== 'firebase-config.js');
+        eq(listed.map(x => x.slice(1, -1)).join(), appTags.join());
+    });
+    test('Build: every script tag and every script file carry the same build', () => {
+        ok(tags.every(m => m[2] === build), 'versioned URLs');
+        ok(/href="css\/style\.css\?v=/.test(html), 'stylesheet versioned');
+        listed.map(x => x.slice(1, -1)).forEach(name => {
+            const first = fs.readFileSync(path.join(__dirname, '..', 'js', name), 'utf8').split('\n')[0];
+            ok(first.includes(`['${name}'] = '${build}'`), name + ': ' + first);
+        });
+    });
+}
+
 // ---------- fake page ----------
 function makeApp(nowIso, fetchImpl) {
     const RealDate = Date;
@@ -2010,6 +2032,7 @@ contextMenuTests();
 taxReturnTests();
 tabLayoutTests();
 sleepTests();
+buildStampTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

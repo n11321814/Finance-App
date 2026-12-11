@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['app.js'] = '20261211-233852';
 // ================================================================
 // APP STATE - Global variable accessible to all modules
 // ================================================================

@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261211-233852';
 // ================================================================
 // SHARED SHOPPING - the Shopping tab lives in its own document that
 // you own and can share with other Google accounts:
@@ -146,6 +147,7 @@ function scheduleShoppingSave() {
 }
 
 async function saveSharedShopping() {
+    if (globalThis.APP_STALE) return;   // half-updated app: don't save
     if (!shopSync.owner || shopSync.saving || !shoppingHasUnsaved()) return;
     shopSync.saving = true;
     try {

@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['sleep.js'] = '20261211-233852';
 // ================================================================
 // SLEEP - your usual "in bed by" and "wake up" times, shown on the
 // calendar every night. Change one night by dragging the top (bedtime)

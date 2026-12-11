@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['loan.js'] = '20261211-233852';
 // ================================================================
 // LOAN - Home loan details, payoff projection, graph
 // ================================================================

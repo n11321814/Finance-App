@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261211-233852';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -276,6 +277,7 @@ async function forceReloadData() {
 // 'saved', or 'conflict' if another device saved this year since we
 // last read it (nothing is written then, unless force)
 async function writeCurrentYear(force = false) {
+    if (globalThis.APP_STALE) throw new Error('the app only half updated. Reload');
     const json = serializeAppData();
     const compact = JSON.stringify(appData);
     if (compact.length > MAX_YEAR_DOC_CHARS) throw new Error('this year\'s data is too large to store (over 1 MB)');
@@ -288,6 +290,7 @@ async function writeCurrentYear(force = false) {
 
 // Returns true once the data is safely saved, false if not
 async function saveData() {
+    if (globalThis.APP_STALE) { setStatus('Not saved: the app only half updated. Reload.', 'error'); return false; }
     if (memberMode) { await saveSharedShopping(); return true; }
     if (!cloudStore) { setStatus('Sign in to save', 'error'); return false; }
     try {
@@ -367,6 +370,7 @@ function scheduleAutosave() {
 }
 
 async function autosave() {
+    if (globalThis.APP_STALE) return;
     if (autosaveRunning || !cloudStore || memberMode || !hasUnsavedChanges()) return;
     autosaveRunning = true;
     try {

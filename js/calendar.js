@@ -1,3 +1,4 @@
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261211-233852';
 // ================================================================
 // CALENDAR - a week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)

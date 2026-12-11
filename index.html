@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/style.css?v=20261211-233852" />
 </head>
 <body>
 
@@ -492,38 +492,64 @@
 <!-- ============================================================
    JAVASCRIPT - All modular files
    ============================================================ -->
-<script src="js/vendor/firebase-app-compat.js"></script>
-<script src="js/vendor/firebase-auth-compat.js"></script>
-<script src="js/vendor/firebase-firestore-compat.js"></script>
-<script src="js/firebase-config.js"></script>
-<script src="js/data.js"></script>
-<script src="js/file.js"></script>
-<script src="js/stats.js"></script>
-<script src="js/charts.js"></script>
-<script src="js/expenses.js"></script>
-<script src="js/income.js"></script>
-<script src="js/budgets.js"></script>
-<script src="js/loan.js"></script>
-<script src="js/renovation.js"></script>
-<script src="js/tax.js"></script>
-<script src="js/networth.js"></script>
-<script src="js/calendar.js"></script>
-<script src="js/sleep.js"></script>
-<script src="js/lists.js"></script>
-<script src="js/shopping-data.js"></script>
-<script src="js/shared-shopping.js"></script>
-<script src="js/shopping.js"></script>
-<script src="js/meals-excel.js"></script>
-<script src="js/backup-excel.js"></script>
-<script src="js/weather-news.js"></script>
-<script src="js/rate-tracker.js"></script>
-<script src="js/investments.js"></script>
-<script src="js/planning.js"></script>
-<script src="js/summary.js"></script>
-<script src="js/ui.js"></script>
-<script src="js/tab-layout.js"></script>
-<script src="js/context-menu.js"></script>
-<script src="js/app.js"></script>
+<script>window.APP_BUILD = '20261211-233852'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
+<script src="js/vendor/firebase-app-compat.js?v=20261211-233852"></script>
+<script src="js/vendor/firebase-auth-compat.js?v=20261211-233852"></script>
+<script src="js/vendor/firebase-firestore-compat.js?v=20261211-233852"></script>
+<script src="js/firebase-config.js?v=20261211-233852"></script>
+<script src="js/data.js?v=20261211-233852"></script>
+<script src="js/file.js?v=20261211-233852"></script>
+<script src="js/stats.js?v=20261211-233852"></script>
+<script src="js/charts.js?v=20261211-233852"></script>
+<script src="js/expenses.js?v=20261211-233852"></script>
+<script src="js/income.js?v=20261211-233852"></script>
+<script src="js/budgets.js?v=20261211-233852"></script>
+<script src="js/loan.js?v=20261211-233852"></script>
+<script src="js/renovation.js?v=20261211-233852"></script>
+<script src="js/tax.js?v=20261211-233852"></script>
+<script src="js/networth.js?v=20261211-233852"></script>
+<script src="js/calendar.js?v=20261211-233852"></script>
+<script src="js/sleep.js?v=20261211-233852"></script>
+<script src="js/lists.js?v=20261211-233852"></script>
+<script src="js/shopping-data.js?v=20261211-233852"></script>
+<script src="js/shared-shopping.js?v=20261211-233852"></script>
+<script src="js/shopping.js?v=20261211-233852"></script>
+<script src="js/meals-excel.js?v=20261211-233852"></script>
+<script src="js/backup-excel.js?v=20261211-233852"></script>
+<script src="js/weather-news.js?v=20261211-233852"></script>
+<script src="js/rate-tracker.js?v=20261211-233852"></script>
+<script src="js/investments.js?v=20261211-233852"></script>
+<script src="js/planning.js?v=20261211-233852"></script>
+<script src="js/summary.js?v=20261211-233852"></script>
+<script src="js/ui.js?v=20261211-233852"></script>
+<script src="js/tab-layout.js?v=20261211-233852"></script>
+<script src="js/context-menu.js?v=20261211-233852"></script>
+<script src="js/app.js?v=20261211-233852"></script>
+<script>
+// Every script must come from the same build. A half-updated set (some
+// copies still cached from the last version) reloads once; if it still
+// doesn't match, the app runs read-only and shows a warning instead of
+// saving anything.
+(function () {
+    var files = window.APP_FILES || {};
+    var stale = (window.APP_SCRIPTS || []).filter(function (s) { return files[s] !== window.APP_BUILD; });
+    if (!stale.length) { try { sessionStorage.removeItem('appReloadedFor'); } catch (e) {} return; }
+    window.APP_STALE = stale;
+    var tried = null;
+    try { tried = sessionStorage.getItem('appReloadedFor'); } catch (e) {}
+    if (tried !== window.APP_BUILD) {
+        try { sessionStorage.setItem('appReloadedFor', window.APP_BUILD); } catch (e) {}
+        location.reload();
+        return;
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+        var bar = document.createElement('div');
+        bar.className = 'stale-bar';
+        bar.innerHTML = 'The app only half updated, so nothing will be saved. Wait a minute, then reload. <button onclick="location.reload()">Reload</button>';
+        document.body.prepend(bar);
+    });
+})();
+</script>
 
 </body>
 </html>
