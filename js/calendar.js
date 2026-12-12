@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261212-183512';
 // ================================================================
 // CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)
@@ -22,7 +22,8 @@ let calendarWeekOffset = 0;
 const DAY_MIN = 24 * 60;
 const CAL_DAY_OFFSET = 4 * 60;     // each day column starts at 4am
 const CAL_SNAP = 15;
-const CAL_MAX_LANES = 3;
+const CAL_MAX_LANES_ONE = 3, CAL_MAX_LANES_TOGETHER = 4;
+function calMaxLanes() { return calTogether() ? CAL_MAX_LANES_TOGETHER : CAL_MAX_LANES_ONE; }
 let calPx = 0.9;                   // pixels per minute, set to fit the screen
 
 // Colours offered for categories (no pinks; green/amber/red are for status)
@@ -38,7 +39,13 @@ let calTarget = null;
 let calUndoStack = [];
 let calEditing = null;   // { id, date, isNew }
 let calScrolledOnce = false;
-let calShowMineOnly = false;
+// Which calendar you're looking at when it's shared: 'mine', 'partner'
+// or 'together'. Remembered on this device.
+let calView = (() => { try { return localStorage.getItem('calView') || 'together'; } catch (e) { return 'together'; } })();
+// While previewing the app as your partner sees it: { uid, name }
+let calPreviewAs = null;
+// In the together view each person has one colour on everything
+const CAL_OWNER_COLOUR = '#3b82f6', CAL_PARTNER_COLOUR = '#ec4899';
 
 // ----------------------------------------------------------------
 // Where the calendar lives: the shared document when it's syncing,
@@ -61,28 +68,124 @@ function calData() {
     return (typeof calSync !== 'undefined' && calSync.state) ? calSync.state : calLocal;
 }
 
-// Who's using the app right now
-function calMe() {
+// Who's signed in
+function calRealMe() {
     const u = typeof signedInUser !== 'undefined' ? signedInUser : null;
     return u ? { uid: u.uid, name: u.name || u.email || 'You' } : { uid: 'me', name: 'You' };
 }
 
+// Who the calendar is being shown for (your partner while previewing)
+function calMe() {
+    return calPreviewAs || calRealMe();
+}
+
+// The owner of the shared calendar (entries with no maker are theirs)
+function calOwnerUid() {
+    return (typeof calSync !== 'undefined' && calSync.owner) || calRealMe().uid;
+}
+
+function calPersonOf(ev) {
+    return ev?.createdBy?.uid || calOwnerUid();
+}
+
+// Everyone with entries or sleep in the calendar
+function calPeople() {
+    const map = new Map();
+    const add = (uid, name) => {
+        if (!uid) return;
+        const p = map.get(uid);
+        if (!p) map.set(uid, { uid, name: name || '' });
+        else if (name && !p.name) p.name = name;
+    };
+    const owner = calOwnerUid(), real = calRealMe();
+    add(owner, owner === real.uid ? real.name : (typeof shopSync !== 'undefined' ? shopSync.ownerName : ''));
+    add(real.uid, real.name);
+    calData().events.forEach(e => e.createdBy && add(e.createdBy.uid, e.createdBy.name));
+    Object.keys(calData().sleep || {}).forEach(u => add(u, ''));
+    return [...map.values()];
+}
+
+// The other person, from the point of view of whoever it's shown for
+function calPartner() {
+    const me = calMe().uid;
+    const other = calPeople().find(p => p.uid !== me);
+    const email = typeof shopSync !== 'undefined' && !calSync.member ? (shopSync.members[0] || '') : '';
+    const fallback = email ? email.split('@')[0] : 'Partner';
+    return other ? { uid: other.uid, name: other.name || fallback } : { uid: 'partner', name: fallback };
+}
+
+function calFirstName(name) {
+    return String(name || '').trim().split(/[\s@]+/)[0] || 'Partner';
+}
+
+function calPersonColour(uid) {
+    return uid === calOwnerUid() ? CAL_OWNER_COLOUR : CAL_PARTNER_COLOUR;
+}
+
+// The view in use (always everything when nothing's shared)
+function calViewNow() {
+    return calIsShared() ? calView : 'mine';
+}
+
+function calTogether() {
+    return calViewNow() === 'together';
+}
+
+// Is this entry in the current view?
+function calShows(ev) {
+    if (!calIsShared()) return true;
+    const v = calViewNow();
+    return v === 'together' || (v === 'mine' ? calIsMine(ev) : !calIsMine(ev));
+}
+
+// Whose sleep bars the current view shows
+function calViewSleepUids() {
+    const v = calViewNow();
+    if (v === 'mine') return [calMe().uid];
+    if (v === 'partner') return [calPartner().uid];
+    return [calMe().uid, calPartner().uid];
+}
+
+// Whose numbers the summary and metrics show
+function calSubject() {
+    return calViewNow() === 'partner' ? calPartner() : calMe();
+}
+
+function calSetView(v) {
+    calView = v;
+    try { localStorage.setItem('calView', v); } catch (e) {}
+    calCloseEditor(true);
+    renderCalendar();
+    renderTimeSummary();
+    renderCalMetrics();
+}
+
+// Nothing can be changed while previewing as your partner
+function calReadOnly() {
+    if (!calPreviewAs) return false;
+    setStatus('Preview only: leave "View as" to make changes', 'error');
+    return true;
+}
+
 // Shared with someone (or viewing someone else's)?
 function calIsShared() {
-    return typeof calSync !== 'undefined' && !!calSync.owner && (calSync.member || (typeof shopSync !== 'undefined' && shopSync.members.length > 0));
+    return !!calPreviewAs || (typeof calSync !== 'undefined' && !!calSync.owner && (calSync.member || (typeof shopSync !== 'undefined' && shopSync.members.length > 0)));
 }
 
 function calIsMine(ev) {
-    return !ev.createdBy || ev.createdBy.uid === calMe().uid;
+    return calPersonOf(ev) === calMe().uid;
 }
 
-// You can change your own entries, and anyone's they've unlocked
+// You can change your own entries, and anyone's they've unlocked.
+// (While previewing this shows the locks as your partner sees them;
+// the changes themselves are blocked separately.)
 function calCanEdit(ev) {
     return !!ev && (calIsMine(ev) || !!ev.unlocked);
 }
 
 // Stop a change to someone else's locked entry, with a reason
 function calGuard(ev) {
+    if (calPreviewAs) { calReadOnly(); return false; }
     if (calCanEdit(ev)) return true;
     setStatus(`Locked: ${ev.createdBy?.name || 'they'} needs to unlock "${ev.title}" first`, 'error');
     return false;
@@ -204,6 +307,7 @@ function calTextColour(hex) {
 }
 
 function addCalendarGroup() {
+    if (calReadOnly()) return null;
     const input = document.getElementById('calNewGroup');
     const name = (input?.value || '').trim();
     if (!name) return;
@@ -215,12 +319,14 @@ function addCalendarGroup() {
 }
 
 function renameCalendarGroup(id, name) {
+    if (calReadOnly()) return null;
     const g = calGroup(id);
     if (g && name.trim()) g.name = name.trim().slice(0, 30);
     updateUI();
 }
 
 function setCalendarGroupColour(id, colour) {
+    if (calReadOnly()) return null;
     const g = calGroup(id);
     if (g && /^#[0-9a-f]{6}$/i.test(colour)) g.colour = colour;
     calClosePalette();
@@ -236,6 +342,7 @@ function cycleCalendarGroupColour(id) {
 }
 
 function deleteCalendarGroup(id) {
+    if (calReadOnly()) return null;
     if (id === 'travel' || id === 'sleep') return;
     const g = calGroup(id);
     const used = calData().events.filter(e => e.group === id).length;
@@ -245,20 +352,102 @@ function deleteCalendarGroup(id) {
     updateUI();
 }
 
-// Colour picker next to a category's swatch
+// Colour wheel next to a category's swatch: any colour. Hue goes round
+// the wheel, strength out from the middle, brightness on the slider.
+function hexToHsv(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: (h * 60 + 360) % 360, s: max ? d / max : 0, v: max };
+}
+
+function hsvToHex(h, s, v) {
+    const f = n => {
+        const k = (n + h / 60) % 6;
+        return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+    };
+    return '#' + [f(5), f(3), f(1)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
 function calOpenPalette(id, btn) {
+    if (calReadOnly()) return;
     calClosePalette();
     const g = calGroup(id);
     if (!g) return;
     const pop = document.createElement('div');
     pop.id = 'calPalette';
-    pop.className = 'cal-palette';
-    pop.innerHTML = CAL_PALETTE.map(c =>
-        `<button class="cal-palette-swatch ${c === g.colour ? 'on' : ''}" style="--c:${c}" title="${c}" onclick="setCalendarGroupColour('${escapeHtml(id)}','${c}')"></button>`).join('');
+    pop.className = 'cal-palette cal-wheel';
+    const SIZE = 168, R = SIZE / 2;
+    pop.innerHTML = `
+        <canvas width="${SIZE}" height="${SIZE}" class="cw-canvas"></canvas>
+        <input type="range" class="cw-value" min="15" max="100" title="Brightness" />
+        <div class="cw-row">
+            <span class="cw-preview"></span>
+            <input type="text" class="cw-hex" maxlength="7" spellcheck="false" />
+            <button class="btn btn-primary btn-sm cw-done">Done</button>
+        </div>
+        <div class="cw-swatches">${CAL_PALETTE.map(c => `<button class="cal-palette-swatch" style="--c:${c}" data-c="${c}" title="${c}"></button>`).join('')}</div>`;
     document.body.appendChild(pop);
+    const canvas = pop.querySelector('canvas'), ctx = canvas.getContext('2d');
+    const slider = pop.querySelector('.cw-value'), hexIn = pop.querySelector('.cw-hex'), preview = pop.querySelector('.cw-preview');
+    let hsv = hexToHsv(g.colour);
+    slider.value = Math.round(hsv.v * 100);
+
+    const draw = () => {
+        const img = ctx.createImageData(SIZE, SIZE);
+        for (let yy = 0; yy < SIZE; yy++) for (let xx = 0; xx < SIZE; xx++) {
+            const dx = xx - R + 0.5, dy = yy - R + 0.5, r = Math.hypot(dx, dy);
+            const i = (yy * SIZE + xx) * 4;
+            if (r > R) { img.data[i + 3] = 0; continue; }
+            const hex = hsvToHex((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, Math.min(1, r / R), hsv.v);
+            const n = parseInt(hex.slice(1), 16);
+            img.data[i] = (n >> 16) & 255; img.data[i + 1] = (n >> 8) & 255; img.data[i + 2] = n & 255;
+            img.data[i + 3] = r > R - 1 ? Math.round(255 * (R - r)) : 255;
+        }
+        ctx.putImageData(img, 0, 0);
+        // Marker for the chosen colour
+        const a = hsv.h * Math.PI / 180, mr = hsv.s * R;
+        ctx.beginPath();
+        ctx.arc(R + Math.cos(a) * mr, R + Math.sin(a) * mr, 6, 0, Math.PI * 2);
+        ctx.lineWidth = 2; ctx.strokeStyle = hsv.v > 0.6 ? '#000' : '#fff'; ctx.stroke();
+        const hex = hsvToHex(hsv.h, hsv.s, hsv.v);
+        preview.style.background = hex;
+        if (document.activeElement !== hexIn) hexIn.value = hex;
+    };
+    const commit = () => { const hex = hsvToHex(hsv.h, hsv.s, hsv.v); g.colour = hex; btn.style.background = hex; };
+    const pick = e => {
+        const r = canvas.getBoundingClientRect();
+        const dx = e.clientX - r.left - R, dy = e.clientY - r.top - R;
+        hsv.h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+        hsv.s = Math.min(1, Math.hypot(dx, dy) / R);
+        draw();
+    };
+    canvas.addEventListener('pointerdown', e => {
+        canvas.setPointerCapture(e.pointerId);
+        pick(e);
+        const move = ev => pick(ev);
+        const up = () => { canvas.removeEventListener('pointermove', move); canvas.removeEventListener('pointerup', up); commit(); };
+        canvas.addEventListener('pointermove', move);
+        canvas.addEventListener('pointerup', up);
+    });
+    slider.addEventListener('input', () => { hsv.v = slider.value / 100; draw(); });
+    slider.addEventListener('change', commit);
+    hexIn.addEventListener('input', () => {
+        const v = hexIn.value.trim();
+        if (/^#?[0-9a-f]{6}$/i.test(v)) { hsv = hexToHsv(v.startsWith('#') ? v : '#' + v); slider.value = Math.round(hsv.v * 100); draw(); commit(); }
+    });
+    hexIn.addEventListener('keydown', e => { if (e.key === 'Enter') setCalendarGroupColour(id, hsvToHex(hsv.h, hsv.s, hsv.v)); });
+    pop.querySelectorAll('.cal-palette-swatch').forEach(b => b.addEventListener('click', () => {
+        hsv = hexToHsv(b.dataset.c); slider.value = Math.round(hsv.v * 100); draw(); commit();
+    }));
+    pop.querySelector('.cw-done').addEventListener('click', () => setCalendarGroupColour(id, hsvToHex(hsv.h, hsv.s, hsv.v)));
+    draw();
     const r = btn.getBoundingClientRect();
-    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px';
-    pop.style.top = (r.bottom + 6) + 'px';
+    const top = r.bottom + 6 + pop.offsetHeight > window.innerHeight ? Math.max(8, r.top - pop.offsetHeight - 6) : r.bottom + 6;
+    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+    pop.style.top = top + 'px';
 }
 
 function calClosePalette() {
@@ -302,18 +491,22 @@ function getEventsForDay(day) {
 }
 
 // Everything to draw (or count) in one day column, 4am to 4am: event
-// pieces, travel pieces and your sleep. Minutes are from 4am that day
-// (0 to 1440). `mineOnly` leaves out other people's entries.
-function calDayPieces(day, mineOnly = calShowMineOnly) {
+// pieces, travel pieces and sleep. Minutes are from 4am that day
+// (0 to 1440). With { person } it's just that person's entries and
+// sleep; otherwise whatever the current view shows (the together view
+// draws sleep as bars only, so there's no shading).
+function calDayPieces(day, opts = {}) {
     const iso = toLocalISODate(day);
     const pieces = [];
+    const show = opts.person ? (ev => calPersonOf(ev) === opts.person) : calShows;
+    const sleepUids = opts.person ? [opts.person] : (calTogether() ? [] : calViewSleepUids());
     const clip = (a, b) => [Math.max(0, a), Math.min(DAY_MIN, b)];
     for (let k = -1; k <= 1; k++) {
         const occDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + k);
         const occ = toLocalISODate(occDay);
         const off = k * DAY_MIN - CAL_DAY_OFFSET;   // event minutes -> this column
         calData().events.forEach(ev => {
-            if (mineOnly && !calIsMine(ev)) return;
+            if (!show(ev)) return;
             if (!eventOccursOn(ev, occDay)) return;
             const { s, e } = calSpan(ev);
             const [a, b] = clip(s + off, e + off);
@@ -328,12 +521,12 @@ function calDayPieces(day, mineOnly = calShowMineOnly) {
             }
         });
     }
-    // Your sleep: until you get up, and from bedtime to 4am
-    if (typeof calSleepFor === 'function') {
-        const sl = calSleepFor(iso);
-        if (sl.wake > CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'morning', start: 0, end: sl.wake - CAL_DAY_OFFSET, sleep: sl });
-        if (sl.bed < DAY_MIN + CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'night', start: sl.bed - CAL_DAY_OFFSET, end: DAY_MIN, sleep: sl });
-    }
+    // Sleep: until getting up, and from bedtime to 4am
+    if (typeof calSleepFor === 'function') sleepUids.forEach(uid => {
+        const sl = calSleepFor(iso, uid);
+        if (sl.wake > CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'morning', start: 0, end: sl.wake - CAL_DAY_OFFSET, sleep: sl, uid });
+        if (sl.bed < DAY_MIN + CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'night', start: sl.bed - CAL_DAY_OFFSET, end: DAY_MIN, sleep: sl, uid });
+    });
     return pieces.map(p => ({ ...p, day: iso }));
 }
 
@@ -358,6 +551,7 @@ function calPushUndo() {
 }
 
 function calUndo() {
+    if (calReadOnly()) return null;
     if (!calUndoStack.length) { setStatus('Nothing to undo', 'error'); return; }
     const snap = JSON.parse(calUndoStack.pop());
     const d = calData();
@@ -394,6 +588,7 @@ function calNewEvent(fields) {
 // of a repeating event is split off as a one-off. Returns the id of the
 // event that now sits in the new spot (null if it's locked).
 function calMoveOccurrence(id, fromDate, toDate, startMin, endMin, copy = false) {
+    if (calReadOnly()) return null;
     const ev = calFindEvent(id);
     if (!ev) return null;
     if (!copy && !calGuard(ev)) return null;
@@ -416,6 +611,7 @@ function calMoveOccurrence(id, fromDate, toDate, startMin, endMin, copy = false)
 }
 
 function calCreateEvent(date, startMin, endMin, title = '', extra = {}) {
+    if (calReadOnly()) return null;
     calPushUndo();
     const ev = calNewEvent({ title, ...extra, ...calPlace(date, startMin, endMin) });
     calData().events.push(ev);
@@ -435,6 +631,7 @@ function calCopy(id) {
 // Paste the copied event at a day and start time (defaults to the spot
 // last pointed at in the week).
 function calPaste(date, startMin) {
+    if (calReadOnly()) return null;
     if (!calClipboard) { setStatus('Copy an event first', 'error'); return null; }
     const target = date ? { date, min: startMin } : calTarget;
     if (!target || !target.date) { setStatus('Click a spot in the week first', 'error'); return null; }
@@ -472,6 +669,7 @@ function calDeleteOccurrence(id, date, wholeSeries = false) {
 
 // Let others change one of your entries, or lock it again
 function calSetUnlocked(id, on) {
+    if (calReadOnly()) return null;
     const ev = calFindEvent(id);
     if (!ev || !calIsMine(ev)) return;
     calPushUndo();
@@ -483,12 +681,13 @@ function calSetUnlocked(id, on) {
 // Copy this week's one-off events into the week after. Repeating events
 // already carry on, and anything already there isn't doubled up.
 function calCopyWeekToNext(weekStart = getWeekStart(calWeekOffsetSafe())) {
+    if (calReadOnly()) return null;
     const start = toLocalISODate(weekStart), end = calAddDays(start, 6);
     const events = calData().events;
     const key = e => `${e.date}|${e.startTime}|${e.endTime}|${e.title}`;
     const have = new Set(events.map(key));
     const copies = events
-        .filter(e => !isRecurring(e) && e.date >= start && e.date <= end && (!calShowMineOnly || calIsMine(e)))
+        .filter(e => !isRecurring(e) && e.date >= start && e.date <= end && calIsMine(e))
         .map(e => calNewEvent({ title: e.title, details: e.details || '', group: e.group || '', startTime: e.startTime, endTime: e.endTime,
             travelBefore: e.travelBefore || 0, travelAfter: e.travelAfter || 0, date: calAddDays(e.date, 7) }))
         .filter(e => !have.has(key(e)));
@@ -519,6 +718,7 @@ function deleteEventPrompt(id) {
 
 // Quick add: a one hour event at the spot last clicked, or 9am today
 function calQuickAdd() {
+    if (calReadOnly()) return null;
     const week = getWeekStart(calWeekOffsetSafe());
     const today = calViewDay();
     const inWeek = today >= toLocalISODate(week) && today <= calAddDays(toLocalISODate(week), 6);
@@ -535,6 +735,7 @@ function calendarShiftWeek(delta) {
     calCloseEditor(true);
     renderCalendar();
     renderTimeSummary();
+    renderCalMetrics();
 }
 
 function calendarGoToday() {
@@ -542,11 +743,61 @@ function calendarGoToday() {
     calCloseEditor(true);
     renderCalendar();
     renderTimeSummary();
+    renderCalMetrics();
 }
 
-function calToggleMineOnly(on) {
-    calShowMineOnly = !!on;
-    renderCalendar();
+// See the app the way your partner does: their calendar, their side of
+// the locks, only the pages they get. Nothing can be changed meanwhile.
+function calTogglePreview() {
+    const body = typeof document !== 'undefined' && document.body && document.body.classList ? document.body : null;
+    if (calPreviewAs) {
+        calPreviewAs = null;
+        if (body) {
+            if (typeof memberMode === 'undefined' || !memberMode) body.classList.remove('member-mode');
+            body.classList.remove('previewing');
+        }
+        const bar = document.getElementById('previewBar');
+        if (bar && bar.remove) bar.remove();
+    } else {
+        const p = calPartner();
+        calPreviewAs = { uid: p.uid, name: p.name };
+        if (body) {
+            body.classList.add('member-mode', 'previewing');
+            const bar = document.createElement('div');
+            bar.id = 'previewBar';
+            bar.className = 'preview-bar';
+            bar.innerHTML = `Viewing as ${escapeHtml(calFirstName(p.name))}: this is what they see. Nothing can be changed. <button onclick="calTogglePreview()">Stop</button>`;
+            body.prepend(bar);
+            const tab = document.querySelector('.tab[data-tab="calendar"]');
+            if (tab && !tab.classList.contains('active')) tab.click();
+        }
+    }
+    calSelected = null;
+    calCloseEditor(true);
+    updateUI();
+}
+
+// The Mine / partner / Together buttons
+function renderCalViews() {
+    const box = document.getElementById('calViews');
+    if (!box) return;
+    const shared = calIsShared();
+    box.style.display = shared ? '' : 'none';
+    const btn = document.getElementById('calPreviewBtn');
+    if (btn) {
+        btn.style.display = shared && !calSync.member ? '' : 'none';
+        btn.textContent = calPreviewAs ? 'Stop viewing as ' + calFirstName(calPreviewAs.name) : 'View as ' + calFirstName(calPartner().name);
+        if (btn.classList) {
+            btn.classList.toggle('btn-primary', !!calPreviewAs);
+            btn.classList.toggle('btn-outline', !calPreviewAs);
+        }
+    }
+    if (!shared) return;
+    const v = calViewNow(), partner = calFirstName(calPartner().name);
+    const b = (id, label, dot) => `<button class="cal-view-btn ${v === id ? 'on' : ''}" onclick="calSetView('${id}')">${dot}${escapeHtml(label)}</button>`;
+    box.innerHTML = b('mine', 'Mine', `<span class="cal-dot" style="background:${calPersonColour(calMe().uid)}"></span>`)
+        + b('partner', partner + '\u2019s', `<span class="cal-dot" style="background:${calPersonColour(calPartner().uid)}"></span>`)
+        + b('together', 'Together', '');
 }
 
 // ----------------------------------------------------------------
@@ -554,6 +805,7 @@ function calToggleMineOnly(on) {
 // ----------------------------------------------------------------
 
 function layoutDayEvents(items) {
+    const MAX = calMaxLanes();
     const sorted = [...items].sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
     // Group overlapping events so each cluster splits its own width
     const clusters = [];
@@ -572,10 +824,10 @@ function layoutDayEvents(items) {
             return { ...item, lane };
         });
         const lanes = laneEnds.length;
-        if (lanes <= CAL_MAX_LANES) placed.forEach(p => visible.push({ ...p, totalLanes: lanes }));
+        if (lanes <= MAX) placed.forEach(p => visible.push({ ...p, totalLanes: lanes }));
         else {
-            placed.filter(p => p.lane < CAL_MAX_LANES - 1).forEach(p => visible.push({ ...p, totalLanes: CAL_MAX_LANES }));
-            overflowItems.push(...placed.filter(p => p.lane >= CAL_MAX_LANES - 1));
+            placed.filter(p => p.lane < MAX - 1).forEach(p => visible.push({ ...p, totalLanes: MAX }));
+            overflowItems.push(...placed.filter(p => p.lane >= MAX - 1));
         }
     });
     return { visible, overflowCount: overflowItems.length, overflowItems };
@@ -619,12 +871,8 @@ function renderCalendar() {
     }
     const undoBtn = document.getElementById('calUndoBtn');
     if (undoBtn) undoBtn.disabled = !calUndoStack.length;
-    const mine = document.getElementById('calMineToggle');
-    if (mine && mine.querySelector) {
-        mine.style.display = calIsShared() ? '' : 'none';
-        const box = mine.querySelector('input');
-        if (box) box.checked = calShowMineOnly;
-    }
+    renderCalViews();
+    const together = calTogether();
 
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const gridHeight = DAY_MIN * px;
@@ -671,8 +919,9 @@ function renderCalendar() {
         pieces.filter(p => p.kind === 'travel').forEach(p => {
             const v = laneOf.get(p.ev.id + '|' + p.occ);
             const w = v ? 100 / v.totalLanes : 100, lane = v ? v.lane : 0;
+            const tc = together ? calPersonColour(calPersonOf(p.ev)) : calGroupColour('travel');
             blocks += `<div class="cal-travel" data-id="${escapeHtml(p.ev.id)}" data-date="${p.occ}"
-                style="top:${y(p.start)}px;height:${(p.end - p.start) * px}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px);--c:${calGroupColour('travel')};"
+                style="top:${y(p.start)}px;height:${(p.end - p.start) * px}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px);--c:${tc};"
                 title="Travel ${calDuration(p.side === 'before' ? p.ev.travelBefore : p.ev.travelAfter)}"></div>`;
         });
         visible.forEach(p => {
@@ -680,13 +929,15 @@ function renderCalendar() {
             const height = Math.max(14, (end - start) * px);
             const w = 100 / totalLanes;
             const selected = calSelected && calSelected.id === ev.id && calSelected.date === occ;
-            const colour = ev.group ? calGroupColour(ev.group) : '#00d9a3';
+            // Together: one colour per person. On your own: category colours.
+            const colour = together ? calPersonColour(calPersonOf(ev)) : (ev.group ? calGroupColour(ev.group) : '#00d9a3');
             const { s, e } = calSpan(ev);
-            const mineEv = calIsMine(ev), locked = !calCanEdit(ev);
-            const tall = height >= 30, roomy = height >= 46;
-            const who = calIsShared() && !mineEv ? `<span class="ev-who" title="Added by ${escapeHtml(ev.createdBy?.name || '')}">${escapeHtml(calInitials(ev.createdBy?.name))}</span>` : '';
+            const locked = !calCanEdit(ev);
+            const narrow = totalLanes >= 3;
+            const tall = height >= 30 && !narrow, roomy = height >= 46;
+            const who = '';
             blocks += `
-                <div class="calendar-event ${isRecurring(ev) ? 'recurring' : ''} ${selected ? 'selected' : ''} ${mineEv ? '' : 'theirs'} ${locked ? 'locked' : ''} ${tall ? '' : 'short'}"
+                <div class="calendar-event ${isRecurring(ev) ? 'recurring' : ''} ${selected ? 'selected' : ''} ${locked ? 'locked' : ''} ${height >= 30 ? '' : 'short'} ${narrow ? 'narrow' : ''}"
                      data-id="${escapeHtml(ev.id)}" data-date="${occ}" data-start="${start}" data-end="${end}"
                      data-real-start="${p.realStart ? 1 : 0}" data-real-end="${p.realEnd ? 1 : 0}"
                      style="--ev:${colour};--ev-ink:${calTextColour(colour)};top:${y(start)}px;height:${height}px;left:calc(${lane * w}% + 1px);width:calc(${w}% - 2px);"
@@ -698,22 +949,27 @@ function renderCalendar() {
         });
         if (overflowCount > 0) {
             const top = y(Math.min(...overflowItems.map(it => it.startMin)));
-            const w = 100 / CAL_MAX_LANES;
+            const MAX = calMaxLanes(), w = 100 / MAX;
             const titles = overflowItems.map(it => `${it.ev.title} (${it.ev.startTime}-${it.ev.endTime})`).join(', ');
-            blocks += `<div class="calendar-event overflow" style="top:${top}px;height:20px;left:calc(${(CAL_MAX_LANES - 1) * w}% + 1px);width:calc(${w}% - 2px);"
+            blocks += `<div class="calendar-event overflow" style="top:${top}px;height:20px;left:calc(${(MAX - 1) * w}% + 1px);width:calc(${w}% - 2px);"
                 data-msg="${escapeHtml(overflowCount + ' more: ' + titles)}" onclick="alert(this.dataset.msg)" title="${escapeHtml(titles)}">
                 <span class="ev-title">+${overflowCount} more</span></div>`;
         }
-        // Your get-up and bedtime bars (drag them up and down this day)
-        if (typeof calSleepFor === 'function') {
-            const sl = calSleepFor(iso);
-            const nightLen = calSleepLength(iso);
+        // Get-up and bedtime bars. Yours can be dragged up and down this day;
+        // your partner's are shown in their view, and thin in the together view.
+        if (typeof calSleepFor === 'function') calViewSleepUids().forEach(uid => {
+            const sl = calSleepFor(iso, uid);
+            const nightLen = calSleepLength(iso, uid);
+            const mineBar = uid === calMe().uid && !calPreviewAs;
+            const bc = together ? calPersonColour(uid) : sleepColour;
+            const who = together ? calFirstName((calPeople().find(p => p.uid === uid) || calPartner()).name) + ' · ' : '';
+            const tip = (k, t) => `${who}${k} ${calTimeLabel(t)}${k === 'Bed' && nightLen ? ' · ' + calDuration(nightLen) + ' sleep' : ''}${mineBar ? ' · drag to change' : ''}`;
             blocks += `
-                <div class="sleep-bar wake ${sl.custom ? 'custom' : ''}" data-date="${iso}" data-kind="wake" style="top:${y(sl.wake - CAL_DAY_OFFSET)}px;--c:${sleepColour};" title="Get up · drag to change">
-                    <span class="sleep-tag">Up ${calTimeLabel(sl.wake)}</span></div>
-                <div class="sleep-bar bed ${sl.custom ? 'custom' : ''}" data-date="${iso}" data-kind="bed" style="top:${y(sl.bed - CAL_DAY_OFFSET)}px;--c:${sleepColour};" title="Bedtime · drag to change">
-                    <span class="sleep-tag">Bed ${calTimeLabel(sl.bed)}${nightLen ? ' · ' + calDuration(nightLen) : ''}</span></div>`;
-        }
+                <div class="sleep-bar wake ${sl.custom ? 'custom' : ''} ${together ? 'thin' : ''} ${mineBar ? '' : 'fixed'}" data-date="${iso}" data-kind="wake" data-uid="${escapeHtml(uid)}" style="top:${y(sl.wake - CAL_DAY_OFFSET)}px;--c:${bc};" title="${escapeHtml(tip('Up', sl.wake))}">
+                    ${together ? '' : `<span class="sleep-tag">Up ${calTimeLabel(sl.wake)}</span>`}</div>
+                <div class="sleep-bar bed ${sl.custom ? 'custom' : ''} ${together ? 'thin' : ''} ${mineBar ? '' : 'fixed'}" data-date="${iso}" data-kind="bed" data-uid="${escapeHtml(uid)}" style="top:${y(sl.bed - CAL_DAY_OFFSET)}px;--c:${bc};" title="${escapeHtml(tip('Bed', sl.bed))}">
+                    ${together ? '' : `<span class="sleep-tag">Bed ${calTimeLabel(sl.bed)}${nightLen ? ' · ' + calDuration(nightLen) : ''}</span>`}</div>`;
+        });
         const target = calTarget && calTarget.date === iso && calTarget.min !== undefined && !calTarget.hover
             ? `<div class="cal-target" style="top:${y(calTarget.min - CAL_DAY_OFFSET)}px;"></div>` : '';
         const nowLine = iso === todayIso ? `<div class="cal-now" style="top:${y(nowDm)}px;"></div>` : '';
@@ -728,7 +984,6 @@ function renderCalendar() {
     }
     if (calEditing) calPositionEditor();
     renderCalendarGroups();
-    if (typeof renderSleepCard === 'function') renderSleepCard();
     if (typeof refreshCalendarSync === 'function') refreshCalendarSync();
 }
 
@@ -775,13 +1030,13 @@ function renderCalendarGroups() {
 // counting only your own entries and your sleep, plus free time: time
 // with nothing booked. Overlapping entries each count for their own
 // category.
-function calWeekTime(weekStart) {
+function calWeekTime(weekStart, person = calSubject().uid) {
     const byGroup = {};
     let hasEvents = false;   // sleep alone doesn't make a week count in averages
     const marks = [];        // [start, end] in minutes from 4am Monday
     for (let i = 0; i < 7; i++) {
         const day = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i);
-        calDayPieces(day, true).forEach(p => {
+        calDayPieces(day, { person }).forEach(p => {
             const key = p.kind === 'travel' ? 'travel' : p.kind === 'sleep' ? 'sleep' : (p.ev.group && calGroup(p.ev.group) ? p.ev.group : '');
             byGroup[key] = (byGroup[key] || 0) + (p.end - p.start);
             marks.push([i * DAY_MIN + p.start, i * DAY_MIN + p.end]);
@@ -800,6 +1055,8 @@ function calWeekTime(weekStart) {
 function renderTimeSummary() {
     const box = document.getElementById('calTimeSummary');
     if (!box) return;
+    const who = document.getElementById('calSummaryWho');
+    if (who) who.textContent = calIsShared() ? calFirstName(calSubject().name) : '';
     const weekStart = getWeekStart(calWeekOffsetSafe());
     const all = [0, 1, 2, 3].map(n => calWeekTime(new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - n * 7)));
     const thisWeek = all[0];
@@ -828,7 +1085,94 @@ function renderTimeSummary() {
                     <td>${hrs(m)}</td><td>${hrs(avg(r.key))}</td></tr>`;
             }).join('')}</tbody>
         </table>
-        <div class="cal-time-note">${calIsShared() ? 'Your entries only. ' : ''}Free time is time with nothing booked.</div>`;
+        <div class="cal-time-note">Free time is time with nothing booked.</div>`;
+}
+
+// ----------------------------------------------------------------
+// Metrics: sleep and how the week is filling up
+// ----------------------------------------------------------------
+
+// Booked minutes of a set of [start, end] marks once overlaps are joined
+function calUnion(marks) {
+    const sorted = marks.filter(m => m[1] > m[0]).sort((a, b) => a[0] - b[0]);
+    let total = 0, s = -1, e = -1;
+    sorted.forEach(([a, b]) => {
+        if (a > e) { total += e - s; s = a; e = b; } else e = Math.max(e, b);
+    });
+    return total + (e - s);
+}
+
+function calMetrics(weekStart, person = calSubject().uid) {
+    const iso0 = toLocalISODate(weekStart);
+    const dates = n => Array.from({ length: n }, (_, i) => calAddDays(iso0, i - (n - 7)));
+    const week = dates(7), four = dates(28);
+    const nightLen = d => calSleepLength(d, person);
+    const nights = week.map(nightLen), nights28 = four.map(nightLen);
+    const avg = a => a.reduce((t, x) => t + x, 0) / (a.length || 1);
+    const beds = week.map(d => calSleepFor(d, person).bed), ups = week.map(d => calSleepFor(d, person).wake);
+    // Each day: minutes booked (not counting sleep) and travel
+    const days = week.map((d, i) => {
+        const pcs = calDayPieces(parseLocalDate(d), { person });
+        const awake = pcs.filter(p => p.kind !== 'sleep');
+        return {
+            date: d,
+            booked: calUnion(awake.map(p => [p.start, p.end])),
+            free: DAY_MIN - calUnion(pcs.map(p => [p.start, p.end])),
+            travel: awake.filter(p => p.kind === 'travel').reduce((t, p) => t + p.end - p.start, 0),
+            entries: awake.filter(p => p.kind === 'event' && p.realStart).length
+        };
+    });
+    const busiest = days.reduce((m, d) => (!m || d.booked > m.booked ? d : m), null);
+    const out = {
+        avgSleep: avg(nights), avgSleep28: avg(nights28),
+        shortest: Math.min(...nights), longest: Math.max(...nights),
+        shortNights: nights.filter(n => n < 7 * 60).length,
+        avgBed: avg(beds), avgUp: avg(ups),
+        busiest, avgBooked: avg(days.map(d => d.booked)),
+        freePerDay: avg(days.map(d => d.free)),
+        travel: days.reduce((t, d) => t + d.travel, 0),
+        entries: days.reduce((t, d) => t + d.entries, 0)
+    };
+    // Time you're both awake with nothing on
+    if (calIsShared()) {
+        const other = calPeople().find(p => p.uid !== person) || calPartner();
+        out.togetherWith = other.name;
+        out.freeTogether = week.reduce((t, d) => {
+            const day = parseLocalDate(d);
+            const marks = [...calDayPieces(day, { person }), ...calDayPieces(day, { person: other.uid })].map(p => [p.start, p.end]);
+            return t + DAY_MIN - calUnion(marks);
+        }, 0);
+    }
+    return out;
+}
+
+function renderCalMetrics() {
+    const box = document.getElementById('calMetrics');
+    if (!box) return;
+    const subject = calSubject();
+    const who = document.getElementById('calMetricsWho');
+    if (who) who.textContent = calIsShared() ? calFirstName(subject.name) : '';
+    const m = calMetrics(getWeekStart(calWeekOffsetSafe()), subject.uid);
+    const hm = min => calDuration(Math.round(min));
+    const tile = (label, value, sub = '', cls = '') => `<div class="stat-tile ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+    const dayName = d => parseLocalDate(d).toLocaleDateString('en-AU', { weekday: 'long' });
+    const sleepCls = m.avgSleep < 7 * 60 ? 'warn' : 'good';
+    box.innerHTML = `
+        <div class="cal-metrics-group">Sleep</div>
+        <div class="stat-tiles cal-metric-tiles">
+            ${tile('Average a night', hm(m.avgSleep), `4-week average ${hm(m.avgSleep28)}`, sleepCls)}
+            ${tile('Shortest / longest', `${hm(m.shortest)} / ${hm(m.longest)}`, 'this week')}
+            ${tile('Usual bedtime', calTimeLabel(Math.round(m.avgBed / 5) * 5), `up around ${calTimeLabel(Math.round(m.avgUp / 5) * 5)}`)}
+            ${tile('Under 7 hours', `${m.shortNights} night${m.shortNights === 1 ? '' : 's'}`, 'this week', m.shortNights >= 3 ? 'warn' : '')}
+        </div>
+        <div class="cal-metrics-group">Week</div>
+        <div class="stat-tiles cal-metric-tiles">
+            ${tile('Busiest day', m.busiest && m.busiest.booked ? dayName(m.busiest.date) : '—', m.busiest && m.busiest.booked ? hm(m.busiest.booked) + ' booked' : '')}
+            ${tile('Booked a day', hm(m.avgBooked), 'on average')}
+            ${tile('Free a day', hm(m.freePerDay), 'awake, nothing on')}
+            ${tile('Travel', hm(m.travel), `${m.entries} entr${m.entries === 1 ? 'y' : 'ies'} this week`)}
+            ${m.freeTogether !== undefined ? tile('Free together', hm(m.freeTogether), `you and ${escapeHtml(calFirstName(m.togetherWith))} both free`) : ''}
+        </div>`;
 }
 
 // ----------------------------------------------------------------
@@ -851,7 +1195,8 @@ function calOpenEditor(id, date, isNew = false) {
         document.body.appendChild(ed);
     }
     const rec = isRecurring(ev);
-    const can = calCanEdit(ev), mine = calIsMine(ev), shared = calIsShared();
+    const can = calCanEdit(ev) && !calPreviewAs, mine = calIsMine(ev), shared = calIsShared();
+    const lockedForThem = !calCanEdit(ev);
     const dis = can ? '' : 'disabled';
     const chips = [{ id: '', name: 'None', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')]
         .map(g => `<button type="button" class="cal-chip ${(ev.group || '') === g.id ? 'on' : ''}" style="--c:${g.colour}" ${dis} onclick="calSetGroup('${escapeHtml(g.id)}')">${escapeHtml(g.name)}</button>`).join('');
@@ -859,7 +1204,8 @@ function calOpenEditor(id, date, isNew = false) {
     const edited = ev.updatedAt && ev.updatedAt !== ev.createdAt
         ? `Last edited by ${escapeHtml(ev.updatedBy?.uid === calMe().uid ? 'you' : (ev.updatedBy?.name || 'someone'))} · ${calAgo(ev.updatedAt)}` : '';
     ed.innerHTML = `
-        ${!can ? `<div class="cal-ed-locked">${LOCK_ICON} ${escapeHtml(ev.createdBy?.name || 'They')} needs to unlock this before you can change it</div>` : ''}
+        ${lockedForThem ? `<div class="cal-ed-locked">${LOCK_ICON} ${escapeHtml(ev.createdBy?.name || 'They')} needs to unlock this before you can change it</div>` : ''}
+        ${calPreviewAs ? '<div class="cal-ed-note">Preview: nothing can be changed</div>' : ''}
         <input type="text" id="calEdTitle" placeholder="Title" value="${escapeHtml(ev.title)}" ${dis} />
         <div class="cal-chips">${chips}</div>
         <input type="date" id="calEdDate" value="${escapeHtml(rec ? ev.date : date)}" ${rec || !can ? 'disabled' : ''} ${rec ? 'title="Drag it to move one week"' : ''} />
@@ -883,7 +1229,7 @@ function calOpenEditor(id, date, isNew = false) {
         </div>
         <input type="text" id="calEdDetails" placeholder="Details (optional)" value="${escapeHtml(ev.details || '')}" ${dis} />
         ${rec && can ? '<div class="cal-ed-note">Changes here apply to every week</div>' : ''}
-        ${mine && shared ? `<label class="cal-ed-unlock"><input type="checkbox" ${ev.unlocked ? 'checked' : ''} onchange="calSetUnlocked('${escapeHtml(id)}', this.checked)" /> Let others change this</label>` : ''}
+        ${mine && shared ? `<label class="cal-ed-unlock"><input type="checkbox" ${ev.unlocked ? 'checked' : ''} ${calPreviewAs ? 'disabled' : ''} onchange="calSetUnlocked('${escapeHtml(id)}', this.checked)" /> Let others change this</label>` : ''}
         ${by || edited ? `<div class="cal-ed-meta">${by}${by && edited ? '<br>' : ''}${edited}</div>` : ''}
         <div class="cal-ed-actions">
             <button class="btn btn-outline btn-sm" onclick="calCopy('${escapeHtml(id)}')" title="Ctrl+C">Copy</button>
@@ -937,7 +1283,7 @@ function calSetGroup(groupId) {
 }
 
 function calApplyEditor() {
-    if (!calEditing) return;
+    if (!calEditing || calPreviewAs) return;
     const ev = calFindEvent(calEditing.id);
     if (!ev || !calCanEdit(ev)) return;
     const val = id => document.getElementById(id).value;
@@ -1025,7 +1371,7 @@ function calInitInput(grid) {
     grid.addEventListener('dblclick', e => {
         if (e.target.closest('.calendar-event') || e.target.closest('.sleep-bar')) return;
         const col = e.target.closest('.calendar-day-col');
-        if (!col) return;
+        if (!col || calPreviewAs) return;
         const start = calMinuteAt(col, e.clientY, true);
         const ev = calCreateEvent(col.dataset.date, start, start + 60);
         renderCalendar();
@@ -1033,7 +1379,7 @@ function calInitInput(grid) {
     });
     document.addEventListener('keydown', calKeyDown);
     document.addEventListener('pointerdown', e => {
-        if (!e.target.closest('#calPalette') && !e.target.closest('.cal-swatch')) calClosePalette();
+        if (!e.target.closest('#calPalette') && !e.target.closest('.cal-swatch') && document.getElementById('calPalette')) { calClosePalette(); updateUI(); }
         if (!calEditing) return;
         if (e.target.closest('#calEditor') || e.target.closest('#calendarGrid')) return;
         calCloseEditor();
@@ -1092,6 +1438,7 @@ function calPointerDown(e) {
     const touch = e.pointerType !== 'mouse';
     // Sleep bars: drag up and down within their own day
     const bar = e.target.closest('.sleep-bar');
+    if (bar && (bar.classList.contains('fixed') || calPreviewAs)) return;   // someone else's sleep
     if (bar) {
         calDrag = { mode: 'sleep', kind: bar.dataset.kind, date: bar.dataset.date, col: bar.closest('.calendar-day-col'),
             x0: e.clientX, y0: e.clientY, active: false, touch, pointerId: e.pointerId };
@@ -1103,6 +1450,7 @@ function calPointerDown(e) {
     if (block && block.classList.contains('overflow')) return;
     const col = e.target.closest('.calendar-day-col');
     if (!block && !col) return;
+    if (!block && calPreviewAs) return;   // previewing: look, don't add
     // Clicking anywhere else in the week finishes the entry being edited
     if (calEditing && !(block && block.dataset.id === calEditing.id && block.dataset.date === calEditing.date)) {
         const editing = calEditing;
@@ -1117,7 +1465,7 @@ function calPointerDown(e) {
     if (block) {
         const ev = calFindEvent(block.dataset.id);
         const { s, e: end } = calSpan(ev);
-        const locked = !calCanEdit(ev);
+        const locked = !calCanEdit(ev) || !!calPreviewAs;
         const edge = locked ? '' : calEdgeAt(block, e.clientY, touch);
         calDrag = {
             mode: edge ? 'resize-' + edge : 'move', block, id: block.dataset.id, date: block.dataset.date,
@@ -1160,6 +1508,7 @@ function calDragStart() {
         return;
     }
     // Someone else's locked entry: only a copy (Alt) can be dragged
+    if (calPreviewAs) { d.blocked = true; calReadOnly(); return; }
     if (d.locked && !d.copy) { d.blocked = true; calGuard(calFindEvent(d.id)); return; }
     if (d.copy) {
         d.ghost = d.block.cloneNode(true);

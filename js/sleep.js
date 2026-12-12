@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['sleep.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['sleep.js'] = '20261212-183512';
 // ================================================================
 // SLEEP - two bars on every day of the calendar: when you get up and
 // when you go to bed. Drag either one up or down (it stays in its own
@@ -54,10 +54,11 @@ function sleepFromOldSettings(old) {
     return { usual, days };
 }
 
-// Your sleep (read only; nothing is created until you change something)
-function mySleep() {
+// Someone's sleep, yours by default (read only; nothing is created
+// until you change something)
+function mySleep(uid = calMe().uid) {
     const all = calData().sleep || {};
-    return all[calMe().uid] || { usual: { ...SLEEP_DEFAULT }, days: {} };
+    return all[uid] || { usual: { ...SLEEP_DEFAULT }, days: {} };
 }
 
 function mySleepForWrite() {
@@ -69,19 +70,20 @@ function mySleepForWrite() {
 }
 
 // Get-up and bedtime for one day
-function calSleepFor(date) {
-    if (calSleepPreview && calSleepPreview.date === date) return { ...calSleepPreview, custom: true };
-    const s = mySleep();
+function calSleepFor(date, uid = calMe().uid) {
+    if (calSleepPreview && calSleepPreview.date === date && uid === calMe().uid) return { ...calSleepPreview, custom: true };
+    const s = mySleep(uid);
     const own = s.days[date];
     return own ? { wake: own.wake, bed: own.bed, custom: true } : { wake: s.usual.wake, bed: s.usual.bed, custom: false };
 }
 
 // That night's sleep: bedtime on `date` to get-up time the next day
-function calSleepLength(date) {
-    return DAY_MIN + calSleepFor(calAddDays(date, 1)).wake - calSleepFor(date).bed;
+function calSleepLength(date, uid = calMe().uid) {
+    return DAY_MIN + calSleepFor(calAddDays(date, 1), uid).wake - calSleepFor(date, uid).bed;
 }
 
 function setSleepDay(date, wake, bed) {
+    if (calReadOnly()) return;
     calPushUndo();
     const s = mySleepForWrite();
     const v = clampSleep(wake, bed);
@@ -91,6 +93,7 @@ function setSleepDay(date, wake, bed) {
 }
 
 function resetSleepDay(date) {
+    if (calReadOnly()) return;
     calPushUndo();
     delete mySleepForWrite().days[date];
     calCloseSleepEditor();
@@ -99,6 +102,7 @@ function resetSleepDay(date) {
 
 // Make one day's times the usual for every day
 function makeSleepUsual(date) {
+    if (calReadOnly()) return;
     calPushUndo();
     const s = mySleepForWrite();
     s.usual = clampSleep(calSleepFor(date).wake, calSleepFor(date).bed);
@@ -109,6 +113,7 @@ function makeSleepUsual(date) {
 
 // From the Sleep card: 'HH:MM'
 function setUsualSleep(field, value) {
+    if (calReadOnly()) return;
     if (!value) return;
     calPushUndo();
     const s = mySleepForWrite();
@@ -124,32 +129,12 @@ function oldSleepEvents() {
 }
 
 function removeOldSleepEvents() {
+    if (calReadOnly()) return;
     const old = oldSleepEvents();
     if (!old.length) return;
     calPushUndo();
     calData().events = calData().events.filter(e => !(e.group === 'sleep' && calIsMine(e)));
     updateUI();
-}
-
-// ----------------------------------------------------------------
-// The Sleep card (usual times)
-// ----------------------------------------------------------------
-
-function renderSleepCard() {
-    const box = document.getElementById('calSleepCard');
-    if (!box) return;
-    const u = mySleep().usual;
-    const t = m => minutesToTime(m % DAY_MIN);
-    const old = oldSleepEvents();
-    box.innerHTML = `
-        <div class="sleep-usual">
-            <label>Get up <input type="time" step="900" value="${t(u.wake)}" onchange="setUsualSleep('wake', this.value)" /></label>
-            <label>Bed <input type="time" step="900" value="${t(u.bed)}" onchange="setUsualSleep('bed', this.value)" /></label>
-            <span class="sleep-len">${calDuration(DAY_MIN + u.wake - u.bed)}</span>
-        </div>
-        <div class="cal-time-note">Usual times. Drag the bars on any day to change that day.</div>
-        ${old.length ? `<div class="sleep-old">${old.length} sleep entr${old.length === 1 ? 'y' : 'ies'} from before.
-            <button class="link-btn" onclick="removeOldSleepEvents()">Remove</button></div>` : ''}`;
 }
 
 // ----------------------------------------------------------------

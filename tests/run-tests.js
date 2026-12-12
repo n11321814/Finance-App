@@ -487,7 +487,7 @@ function sleepTests() {
         const raw = noEvents();
         raw.events = [{ id: 's', title: 'Sleep', date: '2026-12-01', startTime: '22:15', endTime: '06:15', recurrence: 'daily', group: 'sleep' }];
         app.load(raw);
-        ok(/sleep entr/.test(app.els.calSleepCard.innerHTML));
+        eq(app.run('oldSleepEvents().length'), 1);
         app.run('removeOldSleepEvents()');
         eq(app.run('calData().events.length'), 0);
     });
@@ -513,6 +513,79 @@ function buildStampTests() {
             ok(first.includes(`['${name}'] = '${build}'`), name + ': ' + first);
         });
     });
+}
+
+
+// ---------- calendar views, metrics, preview, colour wheel ----------
+function calendarViewTests() {
+    const app = makeApp('2026-12-09T09:00:00+10:00');   // week Mon 7 - Sun 13 Dec
+    const setup = () => {
+        app.load((() => { const r = sampleData(); r.events = []; return r; })());
+        app.run(`
+            signedInUser = { uid: 'nic', email: 'nic@x.com', name: 'Nic Quirk' };
+            calSync.owner = 'nic'; calSync.member = false; calSync.rev = 1;
+            shopSync.members = ['sarah@x.com'];
+            calSync.state = normalizeCalendarState({ events: [
+                { id: 'n1', title: 'Gym', date: '2026-12-08', startTime: '18:00', endTime: '19:00', group: 'personal', createdBy: { uid: 'nic', name: 'Nic Quirk' } },
+                { id: 's1', title: 'Yoga', date: '2026-12-08', startTime: '18:30', endTime: '19:30', group: 'personal', createdBy: { uid: 'sarah', name: 'Sarah Jones' } }
+            ], sleep: { sarah: { usual: { wake: 420, bed: 1380 }, days: {} } } });
+            calSync.baseJson = JSON.stringify(calSync.state);
+            calPreviewAs = null;`);
+    };
+    const ids = view => app.run(`calSetView('${view}'); calDayPieces(parseLocalDate('2026-12-08')).filter(p => p.kind === 'event').map(p => p.ev.id).join()`);
+    test('Views: mine, partner\'s and together show the right entries', () => {
+        setup();
+        eq(ids('mine'), 'n1'); eq(ids('partner'), 's1'); eq(ids('together'), 'n1,s1');
+        eq(app.run("calPartner().name"), 'Sarah Jones');
+    });
+    test('Views: together colours by person (blue Nic, pink Sarah)', () => {
+        setup();
+        app.run("calSetView('together')");
+        const html = app.els.calendarGrid.innerHTML;
+        ok(/--ev:#3b82f6[^"]*"[\s\S]*?Gym/.test(html) || html.includes('--ev:#3b82f6'), 'Nic blue');
+        ok(html.includes('--ev:#ec4899'), 'Sarah pink');
+        app.run("calSetView('mine')");
+        ok(!app.els.calendarGrid.innerHTML.includes('--ev:#ec4899'), 'own view uses category colours');
+    });
+    test('Views: partner\'s view shows her sleep bars, not yours, and they can\'t be dragged', () => {
+        setup();
+        app.run("calSetView('partner')");
+        const html = app.els.calendarGrid.innerHTML;
+        ok(/data-uid="sarah"/.test(html) && !/data-uid="nic"/.test(html), 'her bars');
+        ok(/sleep-bar wake[^"]*fixed/.test(html), 'fixed');
+        eq(app.run("calSubject().uid"), 'sarah', 'summary and metrics follow the view');
+    });
+    test('Metrics: sleep averages, short nights, busiest day, free together', () => {
+        setup();
+        app.run("calSetView('mine'); setSleepDay('2026-12-08', 360, 1500)");   // Tue: bed 1am
+        const m = app.run("calMetrics(getWeekStart(0), 'nic')");
+        eq(m.shortest, 1440 + 360 - 1500, 'Tuesday night 5h');
+        eq(m.shortNights, 1);
+        near(m.avgSleep, (6 * 450 + 300) / 7, 0.01);
+        eq(m.busiest.date, '2026-12-08');
+        ok(m.freeTogether > 0 && m.freeTogether < 7 * 1440, 'free together counted');
+        ok(/Average a night/.test(strip(app.els.calMetrics.innerHTML)));
+    });
+    test('Preview: see it as your partner, nothing can change', () => {
+        setup();
+        app.ctx.memberMode = false;
+        app.run('calTogglePreview()');
+        eq(app.run('calMe().uid'), 'sarah');
+        ok(app.run("calIsMine(calFindEvent('s1')) && !calIsMine(calFindEvent('n1'))"), 'her side of mine and theirs');
+        ok(app.run("calCanEdit(calFindEvent('s1')) && !calCanEdit(calFindEvent('n1'))"), 'locks shown as she sees them');
+        eq(app.run("calMoveOccurrence('s1', '2026-12-08', '2026-12-08', 19*60, 20*60)"), null, 'but even hers can\'t change in preview');
+        eq(app.run("calMoveOccurrence('n1', '2026-12-08', '2026-12-08', 19*60, 20*60)"), null);
+        eq(app.run("calCreateEvent('2026-12-09', 600, 660, 'x')"), null);
+        app.run("setSleepDay('2026-12-09', 300, 1300)");
+        ok(app.run("!mySleep('sarah').days['2026-12-09']"), 'no sleep change');
+        app.run('calTogglePreview()');
+        eq(app.run('calMe().uid'), 'nic', 'back to you');
+    });
+    test('Colour wheel: hex and hue/strength/brightness convert both ways', () => {
+        const back = app.run("['#3b82f6', '#ec4899', '#14b8a6', '#000000', '#ffffff'].map(h => { const v = hexToHsv(h); return hsvToHex(v.h, v.s, v.v); })");
+        eq(back.join(), '#3b82f6,#ec4899,#14b8a6,#000000,#ffffff');
+    });
+    app.run('calSync.owner = null; calSync.state = null; shopSync.members = []; signedInUser = null; calPreviewAs = null');
 }
 
 // ---------- fake page ----------
@@ -2171,6 +2244,7 @@ taxReturnTests();
 tabLayoutTests();
 sleepTests();
 buildStampTests();
+calendarViewTests();
 
 (module.exports.pending || Promise.resolve()).then(() => {
     const failed = results.filter(r => !r[0]);

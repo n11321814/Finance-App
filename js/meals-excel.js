@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['meals-excel.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['meals-excel.js'] = '20261212-183512';
 // ================================================================
 // MEALS EXCEL - your meal list as a spreadsheet (Meals.xlsx).
 // Sheets: Meals, Ingredients, Bases, Items (+ a hidden Lists sheet

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261212-183512';
 // ================================================================
 // TAB LAYOUT - drag the tabs into your own order and rename them
 // (right-click a tab, or double-click its name). Saved with your data
@@ -52,6 +52,7 @@ function applyTabLayout() {
         btn.querySelector('.tab-num').textContent = String(i + 1).padStart(2, '0');
         const name = btn.querySelector('.tab-name');
         if (!name.isContentEditable) name.textContent = tabName(id);
+        btn.title = tabName(id);   // shows when the list is collapsed
         nav.appendChild(btn);
     });
     initTabDrag(nav);
@@ -173,4 +174,28 @@ function initTabDrag(nav) {
         const name = e.target.closest && e.target.closest('.tab-name');
         if (name) startRenameTab(name.closest('.tab').dataset.tab);
     });
+}
+
+// ----------------------------------------------------------------
+// Collapse the page list down to its numbers (remembered on this device)
+// ----------------------------------------------------------------
+
+function applyNavState() {
+    let on = false;
+    try { on = localStorage.getItem('navCollapsed') === '1'; } catch (e) {}
+    if (typeof document !== 'undefined' && document.body && document.body.classList) document.body.classList.toggle('nav-collapsed', on);
+    const btn = typeof document !== 'undefined' && document.getElementById ? document.getElementById('navCollapse') : null;
+    if (btn) btn.title = on ? 'Show the page list' : 'Hide the page list';
+}
+
+function toggleNav() {
+    const on = !document.body.classList.contains('nav-collapsed');
+    try { localStorage.setItem('navCollapsed', on ? '1' : '0'); } catch (e) {}
+    applyNavState();
+    // The calendar can use the extra width straight away
+    if (typeof renderCalendar === 'function' && document.getElementById('tab-calendar')?.classList.contains('active')) renderCalendar();
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('DOMContentLoaded', applyNavState);
 }

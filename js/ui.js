@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261212-183512';
 // ================================================================
 // UI UPDATE - Orchestrates all rendering
 // ================================================================
@@ -37,6 +37,7 @@ function updateUI() {
     try { renderCalendar(); } catch(e) { console.warn('renderCalendar failed:', e); }
     try { renderEventList(); } catch(e) { console.warn('renderEventList failed:', e); }
     try { renderTimeSummary(); } catch(e) { console.warn('renderTimeSummary failed:', e); }
+    try { renderCalMetrics(); } catch(e) { console.warn('renderCalMetrics failed:', e); }
     try { renderLists(); } catch(e) { console.warn('renderLists failed:', e); }
     try { renderShopping(); } catch(e) { console.warn('renderShopping failed:', e); }
     try { renderRateTracker(); } catch(e) { console.warn('renderRateTracker failed:', e); }

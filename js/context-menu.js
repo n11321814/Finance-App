@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261212-102839';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261212-183512';
 // ================================================================
 // RIGHT-CLICK MENUS - quick actions on calendar events and empty slots,
 // weeks and shifts, expenses, partner payments and list items.
@@ -58,7 +58,7 @@ function contextItemsFor(target, e) {
     if (tab) return tabMenu(tab.dataset.tab);
     // Sleep bar
     const bar = target.closest('#calendarGrid .sleep-bar');
-    if (bar) return sleepBarMenu(bar.dataset.date, bar.dataset.kind);
+    if (bar) return bar.classList.contains('fixed') || calPreviewAs ? null : sleepBarMenu(bar.dataset.date, bar.dataset.kind);
     // Calendar event
     const ev = target.closest('#calendarGrid .calendar-event:not(.overflow):not(.ghost)');
     if (ev) return calendarEventMenu(ev.dataset.id, ev.dataset.date);
@@ -118,6 +118,7 @@ function sleepBarMenu(date, kind) {
 }
 
 function calendarSlotMenu(date, min) {
+    if (calPreviewAs) return null;
     calTarget = { date, min };
     const label = `${parseLocalDate(date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })} ${calTimeLabel(min)}`;
     return [
@@ -128,7 +129,7 @@ function calendarSlotMenu(date, min) {
             calOpenEditor(ev.id, ev.date, true);
         } },
         calClipboard ? { label: `Paste "${calClipboard.title}" here`, hint: 'Ctrl+V', action: () => calPaste(date, min) } : null,
-        { label: 'Sleep for this day', action: () => calOpenSleepEditor(date, 'wake', lastCtxX, lastCtxY) },
+        { label: 'My sleep this day', action: () => calOpenSleepEditor(date, 'wake', lastCtxX, lastCtxY) },
         'sep',
         { label: 'Copy this week to next', action: () => calCopyWeekToNext() },
         calUndoStack.length ? { label: 'Undo', hint: 'Ctrl+Z', action: () => calUndo() } : null

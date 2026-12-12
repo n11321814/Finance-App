@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="css/style.css?v=20261212-102839" />
+    <link rel="stylesheet" href="css/style.css?v=20261212-183512" />
 </head>
 <body>
 
@@ -40,6 +40,9 @@
 <div class="shell">
 
     <aside class="sidebar">
+        <button class="nav-collapse" id="navCollapse" onclick="toggleNav()" title="Hide the page list">
+            <span class="nav-collapse-icon">&laquo;</span><span class="nav-collapse-label">Pages</span>
+        </button>
         <nav class="tabs">
             <button class="tab active" data-tab="dashboard"><span class="tab-num">01</span>Dashboard</button>
             <button class="tab" data-tab="income"><span class="tab-num">02</span>Income</button>
@@ -410,48 +413,47 @@
 
     <!-- TAB: CALENDAR -->
     <div class="tab-content" id="tab-calendar">
-        <div class="cal-layout">
-            <div class="card cal-main">
-                <div class="cal-header">
-                    <span class="cal-nav">
-                        <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(-1)" title="Previous week">&larr;</button>
-                        <button class="btn btn-outline btn-sm" onclick="calendarGoToday()">Today</button>
-                        <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(1)" title="Next week">&rarr;</button>
-                    </span>
-                    <div class="card-title" id="calendarWeekLabel">This week</div>
-                    <div class="cal-toolbar">
-                        <label class="cal-mine" id="calMineToggle" style="display:none;"><input type="checkbox" onchange="calToggleMineOnly(this.checked)" /> Only mine</label>
-                        <button class="btn btn-primary btn-sm" onclick="calQuickAdd()">+ Entry</button>
-                        <button class="btn btn-outline btn-sm" id="calPasteBtn" onclick="calPaste()" style="display:none;">Paste</button>
-                        <button class="btn btn-outline btn-sm" onclick="calCopyWeekToNext()" title="Copy this week's one-off entries into next week">Copy week</button>
-                        <button class="btn btn-outline btn-sm" id="calUndoBtn" onclick="calUndo()" title="Ctrl+Z">Undo</button>
-                        <span class="cal-help" tabindex="0" title="Drag on empty space to add. Drag an entry to move it, or its top or bottom edge to resize. Alt+drag or Ctrl+C / Ctrl+V to copy. Right-click for more. Drag the Up and Bed bars to set your sleep. On a phone, hold then drag.">?</span>
-                    </div>
+        <div class="card cal-main">
+            <div class="cal-header">
+                <span class="cal-nav">
+                    <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(-1)" title="Previous week">&larr;</button>
+                    <button class="btn btn-outline btn-sm" onclick="calendarGoToday()">Today</button>
+                    <button class="btn btn-outline btn-sm" onclick="calendarShiftWeek(1)" title="Next week">&rarr;</button>
+                </span>
+                <div class="card-title" id="calendarWeekLabel">This week</div>
+                <div class="cal-views" id="calViews" style="display:none;"></div>
+                <div class="cal-toolbar">
+                    <button class="btn btn-primary btn-sm" onclick="calQuickAdd()">+ Entry</button>
+                    <button class="btn btn-outline btn-sm" id="calPasteBtn" onclick="calPaste()" style="display:none;">Paste</button>
+                    <button class="btn btn-outline btn-sm" onclick="calCopyWeekToNext()" title="Copy this week's one-off entries into next week">Copy week</button>
+                    <button class="btn btn-outline btn-sm" id="calUndoBtn" onclick="calUndo()" title="Ctrl+Z">Undo</button>
+                    <button class="btn btn-outline btn-sm" id="calPreviewBtn" onclick="calTogglePreview()" style="display:none;" title="See the app the way your partner sees it">View as partner</button>
+                    <span class="cal-help" tabindex="0" title="Drag on empty space to add. Drag an entry to move it, or its top or bottom edge to resize. Alt+drag or Ctrl+C / Ctrl+V to copy. Right-click for more. Drag the Up and Bed bars to set your sleep. On a phone, hold then drag.">?</span>
                 </div>
-                <div id="calendarGrid" class="calendar-wrap"></div>
             </div>
-            <aside class="cal-rail">
-                <div class="card">
-                    <div class="card-header"><div class="card-title">Time Summary</div></div>
-                    <div id="calTimeSummary"></div>
+            <div id="calendarGrid" class="calendar-wrap"></div>
+        </div>
+        <div class="cal-below">
+            <div class="card">
+                <div class="card-header"><div class="card-title">Time Summary</div><span class="tax-dim" id="calSummaryWho"></span></div>
+                <div id="calTimeSummary"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><div class="card-title">Metrics</div><span class="tax-dim" id="calMetricsWho"></span></div>
+                <div id="calMetrics"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><div class="card-title">Categories</div></div>
+                <div id="calGroupList"></div>
+                <div class="form-row cal-add-group">
+                    <input type="text" id="calNewGroup" placeholder="New category" onkeydown="if(event.key==='Enter')addCalendarGroup()" />
+                    <button class="btn btn-primary btn-sm" onclick="addCalendarGroup()">+ Add</button>
                 </div>
-                <div class="card">
-                    <div class="card-header"><div class="card-title">Sleep</div></div>
-                    <div id="calSleepCard"></div>
-                </div>
-                <div class="card">
-                    <div class="card-header"><div class="card-title">Categories</div></div>
-                    <div id="calGroupList"></div>
-                    <div class="form-row cal-add-group">
-                        <input type="text" id="calNewGroup" placeholder="New category" onkeydown="if(event.key==='Enter')addCalendarGroup()" />
-                        <button class="btn btn-primary btn-sm" onclick="addCalendarGroup()">+ Add</button>
-                    </div>
-                </div>
-                <details class="card cal-all">
-                    <summary><span class="card-title">All entries</span> <span class="tax-dim" id="eventListCount"></span></summary>
+                <details class="cal-all">
+                    <summary><span>All entries</span> <span class="tax-dim" id="eventListCount"></span></summary>
                     <div id="eventList"></div>
                 </details>
-            </aside>
+            </div>
         </div>
     </div>
 
@@ -487,40 +489,40 @@
 <!-- ============================================================
    JAVASCRIPT - All modular files
    ============================================================ -->
-<script>window.APP_BUILD = '20261212-102839'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
-<script src="js/vendor/firebase-app-compat.js?v=20261212-102839"></script>
-<script src="js/vendor/firebase-auth-compat.js?v=20261212-102839"></script>
-<script src="js/vendor/firebase-firestore-compat.js?v=20261212-102839"></script>
-<script src="js/firebase-config.js?v=20261212-102839"></script>
-<script src="js/data.js?v=20261212-102839"></script>
-<script src="js/file.js?v=20261212-102839"></script>
-<script src="js/stats.js?v=20261212-102839"></script>
-<script src="js/charts.js?v=20261212-102839"></script>
-<script src="js/expenses.js?v=20261212-102839"></script>
-<script src="js/income.js?v=20261212-102839"></script>
-<script src="js/budgets.js?v=20261212-102839"></script>
-<script src="js/loan.js?v=20261212-102839"></script>
-<script src="js/renovation.js?v=20261212-102839"></script>
-<script src="js/tax.js?v=20261212-102839"></script>
-<script src="js/networth.js?v=20261212-102839"></script>
-<script src="js/calendar.js?v=20261212-102839"></script>
-<script src="js/sleep.js?v=20261212-102839"></script>
-<script src="js/lists.js?v=20261212-102839"></script>
-<script src="js/shopping-data.js?v=20261212-102839"></script>
-<script src="js/shared-calendar.js?v=20261212-102839"></script>
-<script src="js/shared-shopping.js?v=20261212-102839"></script>
-<script src="js/shopping.js?v=20261212-102839"></script>
-<script src="js/meals-excel.js?v=20261212-102839"></script>
-<script src="js/backup-excel.js?v=20261212-102839"></script>
-<script src="js/weather-news.js?v=20261212-102839"></script>
-<script src="js/rate-tracker.js?v=20261212-102839"></script>
-<script src="js/investments.js?v=20261212-102839"></script>
-<script src="js/planning.js?v=20261212-102839"></script>
-<script src="js/summary.js?v=20261212-102839"></script>
-<script src="js/ui.js?v=20261212-102839"></script>
-<script src="js/tab-layout.js?v=20261212-102839"></script>
-<script src="js/context-menu.js?v=20261212-102839"></script>
-<script src="js/app.js?v=20261212-102839"></script>
+<script>window.APP_BUILD = '20261212-183512'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
+<script src="js/vendor/firebase-app-compat.js?v=20261212-183512"></script>
+<script src="js/vendor/firebase-auth-compat.js?v=20261212-183512"></script>
+<script src="js/vendor/firebase-firestore-compat.js?v=20261212-183512"></script>
+<script src="js/firebase-config.js?v=20261212-183512"></script>
+<script src="js/data.js?v=20261212-183512"></script>
+<script src="js/file.js?v=20261212-183512"></script>
+<script src="js/stats.js?v=20261212-183512"></script>
+<script src="js/charts.js?v=20261212-183512"></script>
+<script src="js/expenses.js?v=20261212-183512"></script>
+<script src="js/income.js?v=20261212-183512"></script>
+<script src="js/budgets.js?v=20261212-183512"></script>
+<script src="js/loan.js?v=20261212-183512"></script>
+<script src="js/renovation.js?v=20261212-183512"></script>
+<script src="js/tax.js?v=20261212-183512"></script>
+<script src="js/networth.js?v=20261212-183512"></script>
+<script src="js/calendar.js?v=20261212-183512"></script>
+<script src="js/sleep.js?v=20261212-183512"></script>
+<script src="js/lists.js?v=20261212-183512"></script>
+<script src="js/shopping-data.js?v=20261212-183512"></script>
+<script src="js/shared-calendar.js?v=20261212-183512"></script>
+<script src="js/shared-shopping.js?v=20261212-183512"></script>
+<script src="js/shopping.js?v=20261212-183512"></script>
+<script src="js/meals-excel.js?v=20261212-183512"></script>
+<script src="js/backup-excel.js?v=20261212-183512"></script>
+<script src="js/weather-news.js?v=20261212-183512"></script>
+<script src="js/rate-tracker.js?v=20261212-183512"></script>
+<script src="js/investments.js?v=20261212-183512"></script>
+<script src="js/planning.js?v=20261212-183512"></script>
+<script src="js/summary.js?v=20261212-183512"></script>
+<script src="js/ui.js?v=20261212-183512"></script>
+<script src="js/tab-layout.js?v=20261212-183512"></script>
+<script src="js/context-menu.js?v=20261212-183512"></script>
+<script src="js/app.js?v=20261212-183512"></script>
 <script>
 // Every script must come from the same build. A half-updated set (some
 // copies still cached from the last version) reloads once; if it still
