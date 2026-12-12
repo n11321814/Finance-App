@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="css/style.css?v=20261212-183512" />
+    <link rel="stylesheet" href="css/style.css?v=20261212-211235" />
 </head>
 <body>
 
@@ -64,6 +64,10 @@
                 <button class="btn btn-outline btn-sm" onclick="importFiles()" title="Restore backups (Excel, or older JSON files) into your account">Import</button>
                 <button class="btn btn-outline btn-sm" onclick="downloadBackup()" title="Download this year as an Excel file (Import restores it)">Backup</button>
             </div>
+            <button class="btn btn-outline btn-sm preview-btn" id="previewBtn" onclick="calTogglePreview()" title="See the app the way your partner sees it">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span class="preview-btn-label">View as partner</span>
+            </button>
             <span class="path" id="signedInAs"></span>
             <button class="footer-link" onclick="signOut()">Sign out</button>
         </div>
@@ -427,8 +431,6 @@
                     <button class="btn btn-outline btn-sm" id="calPasteBtn" onclick="calPaste()" style="display:none;">Paste</button>
                     <button class="btn btn-outline btn-sm" onclick="calCopyWeekToNext()" title="Copy this week's one-off entries into next week">Copy week</button>
                     <button class="btn btn-outline btn-sm" id="calUndoBtn" onclick="calUndo()" title="Ctrl+Z">Undo</button>
-                    <button class="btn btn-outline btn-sm" id="calPreviewBtn" onclick="calTogglePreview()" style="display:none;" title="See the app the way your partner sees it">View as partner</button>
-                    <span class="cal-help" tabindex="0" title="Drag on empty space to add. Drag an entry to move it, or its top or bottom edge to resize. Alt+drag or Ctrl+C / Ctrl+V to copy. Right-click for more. Drag the Up and Bed bars to set your sleep. On a phone, hold then drag.">?</span>
                 </div>
             </div>
             <div id="calendarGrid" class="calendar-wrap"></div>
@@ -489,40 +491,40 @@
 <!-- ============================================================
    JAVASCRIPT - All modular files
    ============================================================ -->
-<script>window.APP_BUILD = '20261212-183512'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
-<script src="js/vendor/firebase-app-compat.js?v=20261212-183512"></script>
-<script src="js/vendor/firebase-auth-compat.js?v=20261212-183512"></script>
-<script src="js/vendor/firebase-firestore-compat.js?v=20261212-183512"></script>
-<script src="js/firebase-config.js?v=20261212-183512"></script>
-<script src="js/data.js?v=20261212-183512"></script>
-<script src="js/file.js?v=20261212-183512"></script>
-<script src="js/stats.js?v=20261212-183512"></script>
-<script src="js/charts.js?v=20261212-183512"></script>
-<script src="js/expenses.js?v=20261212-183512"></script>
-<script src="js/income.js?v=20261212-183512"></script>
-<script src="js/budgets.js?v=20261212-183512"></script>
-<script src="js/loan.js?v=20261212-183512"></script>
-<script src="js/renovation.js?v=20261212-183512"></script>
-<script src="js/tax.js?v=20261212-183512"></script>
-<script src="js/networth.js?v=20261212-183512"></script>
-<script src="js/calendar.js?v=20261212-183512"></script>
-<script src="js/sleep.js?v=20261212-183512"></script>
-<script src="js/lists.js?v=20261212-183512"></script>
-<script src="js/shopping-data.js?v=20261212-183512"></script>
-<script src="js/shared-calendar.js?v=20261212-183512"></script>
-<script src="js/shared-shopping.js?v=20261212-183512"></script>
-<script src="js/shopping.js?v=20261212-183512"></script>
-<script src="js/meals-excel.js?v=20261212-183512"></script>
-<script src="js/backup-excel.js?v=20261212-183512"></script>
-<script src="js/weather-news.js?v=20261212-183512"></script>
-<script src="js/rate-tracker.js?v=20261212-183512"></script>
-<script src="js/investments.js?v=20261212-183512"></script>
-<script src="js/planning.js?v=20261212-183512"></script>
-<script src="js/summary.js?v=20261212-183512"></script>
-<script src="js/ui.js?v=20261212-183512"></script>
-<script src="js/tab-layout.js?v=20261212-183512"></script>
-<script src="js/context-menu.js?v=20261212-183512"></script>
-<script src="js/app.js?v=20261212-183512"></script>
+<script>window.APP_BUILD = '20261212-211235'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
+<script src="js/vendor/firebase-app-compat.js?v=20261212-211235"></script>
+<script src="js/vendor/firebase-auth-compat.js?v=20261212-211235"></script>
+<script src="js/vendor/firebase-firestore-compat.js?v=20261212-211235"></script>
+<script src="js/firebase-config.js?v=20261212-211235"></script>
+<script src="js/data.js?v=20261212-211235"></script>
+<script src="js/file.js?v=20261212-211235"></script>
+<script src="js/stats.js?v=20261212-211235"></script>
+<script src="js/charts.js?v=20261212-211235"></script>
+<script src="js/expenses.js?v=20261212-211235"></script>
+<script src="js/income.js?v=20261212-211235"></script>
+<script src="js/budgets.js?v=20261212-211235"></script>
+<script src="js/loan.js?v=20261212-211235"></script>
+<script src="js/renovation.js?v=20261212-211235"></script>
+<script src="js/tax.js?v=20261212-211235"></script>
+<script src="js/networth.js?v=20261212-211235"></script>
+<script src="js/calendar.js?v=20261212-211235"></script>
+<script src="js/sleep.js?v=20261212-211235"></script>
+<script src="js/lists.js?v=20261212-211235"></script>
+<script src="js/shopping-data.js?v=20261212-211235"></script>
+<script src="js/shared-calendar.js?v=20261212-211235"></script>
+<script src="js/shared-shopping.js?v=20261212-211235"></script>
+<script src="js/shopping.js?v=20261212-211235"></script>
+<script src="js/meals-excel.js?v=20261212-211235"></script>
+<script src="js/backup-excel.js?v=20261212-211235"></script>
+<script src="js/weather-news.js?v=20261212-211235"></script>
+<script src="js/rate-tracker.js?v=20261212-211235"></script>
+<script src="js/investments.js?v=20261212-211235"></script>
+<script src="js/planning.js?v=20261212-211235"></script>
+<script src="js/summary.js?v=20261212-211235"></script>
+<script src="js/ui.js?v=20261212-211235"></script>
+<script src="js/tab-layout.js?v=20261212-211235"></script>
+<script src="js/context-menu.js?v=20261212-211235"></script>
+<script src="js/app.js?v=20261212-211235"></script>
 <script>
 // Every script must come from the same build. A half-updated set (some
 // copies still cached from the last version) reloads once; if it still

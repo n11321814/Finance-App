@@ -2263,7 +2263,6 @@ body.cal-dragging, body.cal-dragging * { cursor: grabbing !important; }
 .cal-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .cal-mine { font-size: 12px; color: var(--text-secondary); display: inline-flex; gap: 6px; align-items: center; margin-right: 4px; cursor: pointer; }
 .cal-mine input { width: auto; margin: 0; }
-.cal-help { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: var(--ink-3); cursor: help; }
 .calendar-wrap.fits { max-height: none; overflow-x: auto; overflow-y: visible; }
 .cal-rail { display: flex; flex-direction: column; gap: 12px; }
 .cal-rail .card { margin-bottom: 0; padding: 12px 14px; }
@@ -2357,7 +2356,6 @@ body.cal-wide .main { max-width: none; }
 body.cal-wide .main { padding-bottom: 10px; }
 .cal-main { min-width: 0; }
 @media (max-width: 700px) { .cal-header .card-title { order: -1; flex-basis: 100%; } .cal-toolbar { width: 100%; } }
-@media (hover: none) { .cal-help { display: none; } }
 
 /* ================================================================
    CALENDAR v4 - full width, views, metrics, colour wheel
@@ -2429,7 +2427,11 @@ body.nav-collapsed .nav-collapse-icon { transform: rotate(180deg); }
     body.nav-collapsed .nav-collapse { justify-content: center; margin: 10px 6px 0; padding: 6px 0; }
     body.nav-collapsed .nav-collapse-label,
     body.nav-collapsed .tab .tab-name,
-    body.nav-collapsed .sidebar .footer { display: none; }
+    body.nav-collapsed .sidebar .footer > :not(#previewBtn),
+    body.nav-collapsed #previewBtn .preview-btn-label,
+    body.nav-collapsed:not(.can-preview) .sidebar .footer { display: none; }
+    body.nav-collapsed .sidebar .footer { padding: 10px 6px; }
+    body.nav-collapsed #previewBtn { padding: 7px 0; margin: 0; }
     body.nav-collapsed .tabs { padding: 10px 6px; }
     body.nav-collapsed .tab { justify-content: center; padding: 9px 0; gap: 0; }
     body.nav-collapsed .tab-num { font-size: 11px; min-width: 0; }
@@ -2441,3 +2443,9 @@ body.nav-collapsed .nav-collapse-icon { transform: rotate(180deg); }
     body.nav-collapsed .sidebar .tabs, body.nav-collapsed .sidebar .footer { display: none; }
     body.nav-collapsed .nav-collapse { margin-bottom: 8px; }
 }
+
+/* "View as" at the bottom of the page list */
+.preview-btn { display: none; align-items: center; justify-content: center; gap: 7px; width: 100%; margin: 0 0 8px; }
+body.can-preview .preview-btn { display: flex; }
+.preview-btn svg { flex: none; }
+@media (max-width: 860px) { body.can-preview .preview-btn { width: auto; margin: 0; } }

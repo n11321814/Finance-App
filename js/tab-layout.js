@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261212-183512';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261212-211235';
 // ================================================================
 // TAB LAYOUT - drag the tabs into your own order and rename them
 // (right-click a tab, or double-click its name). Saved with your data

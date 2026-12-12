@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261212-183512';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261212-211235';
 // ================================================================
 // SHARED SHOPPING - the Shopping tab lives in its own document that
 // you own and can share with other Google accounts:
@@ -113,6 +113,7 @@ function adoptRemoteShopping(doc) {
     shopSync.rev = doc.rev;
     shopSync.baseJson = shoppingJson();
     shopSync.members = doc.members || [];
+    if (shopPreviewJson !== null) shopPreviewJson = shoppingJson();
     if (typeof renderShopping === 'function') renderShopping();
 }
 
@@ -127,6 +128,7 @@ function onRemoteShopping(doc) {
     shoppingState = normalizeShopping(merged);
     shopSync.rev = doc.rev;
     shopSync.baseJson = JSON.stringify(normalizeShopping(JSON.parse(doc.json)));
+    if (shopPreviewJson !== null) shopPreviewJson = shoppingJson();
     if (typeof renderShopping === 'function') renderShopping();
     scheduleShoppingSave();
 }
@@ -139,8 +141,23 @@ function shoppingHasUnsaved() {
     return !!shopSync.owner && shoppingJson() !== shopSync.baseJson;
 }
 
+// While viewing as your partner the list can't change: anything changed
+// is put back straight away, and nothing is saved.
+let shopPreviewJson = null;
+function shopPreviewLock(on) {
+    shopPreviewJson = on ? shoppingJson() : null;
+}
+
 // Called after every render (from updateUI)
 function refreshShoppingSync() {
+    if (shopPreviewJson !== null) {
+        if (shoppingJson() !== shopPreviewJson) {
+            shoppingState = normalizeShopping(JSON.parse(shopPreviewJson));
+            if (typeof renderShopping === 'function') renderShopping();
+            if (typeof calReadOnly === 'function') calReadOnly();
+        }
+        return;
+    }
     if (shoppingHasUnsaved()) scheduleShoppingSave();
 }
 
@@ -152,6 +169,7 @@ function scheduleShoppingSave() {
 async function saveSharedShopping() {
     if (globalThis.APP_STALE) return;   // half-updated app: don't save
     if (!shopSync.owner || shopSync.saving || !shoppingHasUnsaved()) return;
+    if (shopPreviewJson !== null && shoppingJson() !== shopPreviewJson) return;   // previewing
     shopSync.saving = true;
     try {
         for (let attempt = 0; attempt < 4; attempt++) {

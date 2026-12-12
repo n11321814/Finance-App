@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['stats.js'] = '20261212-183512';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['stats.js'] = '20261212-211235';
 // ================================================================
 // STATS - Dashboard stats calculations (supports PH rates)
 // ================================================================

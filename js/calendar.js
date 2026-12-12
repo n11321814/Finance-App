@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261212-183512';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261212-211235';
 // ================================================================
 // CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)
@@ -768,13 +768,33 @@ function calTogglePreview() {
             bar.className = 'preview-bar';
             bar.innerHTML = `Viewing as ${escapeHtml(calFirstName(p.name))}: this is what they see. Nothing can be changed. <button onclick="calTogglePreview()">Stop</button>`;
             body.prepend(bar);
+            // Stay put if she can see this page, otherwise go to the calendar
+            const active = document.querySelector('.tab.active');
+            const hers = active && ['calendar', 'shopping'].includes(active.dataset.tab);
             const tab = document.querySelector('.tab[data-tab="calendar"]');
-            if (tab && !tab.classList.contains('active')) tab.click();
+            if (!hers && tab) tab.click();
         }
     }
+    if (typeof shopPreviewLock === 'function') shopPreviewLock(!!calPreviewAs);
     calSelected = null;
     calCloseEditor(true);
     updateUI();
+}
+
+// The "View as" button at the bottom of the page list (whole app)
+function renderPreviewButton() {
+    const btn = document.getElementById('previewBtn');
+    if (!btn) return;
+    const show = calIsShared() && !calSync.member;
+    if (document.body && document.body.classList) document.body.classList.toggle('can-preview', show);
+    const label = calPreviewAs ? 'Stop viewing as ' + calFirstName(calPreviewAs.name) : 'View as ' + calFirstName(calPartner().name);
+    const span = btn.querySelector ? btn.querySelector('.preview-btn-label') : null;
+    if (span) span.textContent = label; else btn.textContent = label;
+    btn.title = calPreviewAs ? label : 'See the app the way ' + calFirstName(calPartner().name) + ' sees it';
+    if (btn.classList) {
+        btn.classList.toggle('btn-primary', !!calPreviewAs);
+        btn.classList.toggle('btn-outline', !calPreviewAs);
+    }
 }
 
 // The Mine / partner / Together buttons
@@ -783,15 +803,7 @@ function renderCalViews() {
     if (!box) return;
     const shared = calIsShared();
     box.style.display = shared ? '' : 'none';
-    const btn = document.getElementById('calPreviewBtn');
-    if (btn) {
-        btn.style.display = shared && !calSync.member ? '' : 'none';
-        btn.textContent = calPreviewAs ? 'Stop viewing as ' + calFirstName(calPreviewAs.name) : 'View as ' + calFirstName(calPartner().name);
-        if (btn.classList) {
-            btn.classList.toggle('btn-primary', !!calPreviewAs);
-            btn.classList.toggle('btn-outline', !calPreviewAs);
-        }
-    }
+    renderPreviewButton();
     if (!shared) return;
     const v = calViewNow(), partner = calFirstName(calPartner().name);
     const b = (id, label, dot) => `<button class="cal-view-btn ${v === id ? 'on' : ''}" onclick="calSetView('${id}')">${dot}${escapeHtml(label)}</button>`;

@@ -578,8 +578,18 @@ function calendarViewTests() {
         eq(app.run("calCreateEvent('2026-12-09', 600, 660, 'x')"), null);
         app.run("setSleepDay('2026-12-09', 300, 1300)");
         ok(app.run("!mySleep('sarah').days['2026-12-09']"), 'no sleep change');
+        app.run('renderPreviewButton()');
+        ok(/Stop viewing as Sarah/.test(app.els.previewBtn.textContent), 'button says stop');
+        const shop = app.run('shoppingJson()');
+        app.run("addToShoppingList('Preview milk'); refreshShoppingSync()");
+        eq(app.run('shoppingJson()'), shop, 'shopping put back in preview');
         app.run('calTogglePreview()');
         eq(app.run('calMe().uid'), 'nic', 'back to you');
+        app.run('renderPreviewButton()');
+        ok(/View as Sarah/.test(app.els.previewBtn.textContent), 'button says view as');
+        app.run("addToShoppingList('After milk')");
+        ok(/After milk/.test(app.run('shoppingJson()')), 'shopping works again after');
+        app.run("deleteShoppingEntry(getShopping().list.find(e => e.name === 'After milk').id)");
     });
     test('Colour wheel: hex and hue/strength/brightness convert both ways', () => {
         const back = app.run("['#3b82f6', '#ec4899', '#14b8a6', '#000000', '#ffffff'].map(h => { const v = hexToHsv(h); return hsvToHex(v.h, v.s, v.v); })");
