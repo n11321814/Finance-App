@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['app.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['app.js'] = '20261212-102839';
 // ================================================================
 // APP STATE - Global variable accessible to all modules
 // ================================================================
@@ -51,6 +51,8 @@ function initApp() {
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
             this.classList.add('active');
             document.getElementById('tab-' + this.dataset.tab).classList.add('active');
+            // The calendar uses the full width of the screen
+            document.body.classList.toggle('cal-wide', this.dataset.tab === 'calendar');
             
             const tabName = this.dataset.tab;
             if (tabName === 'dashboard') {

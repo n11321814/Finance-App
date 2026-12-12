@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261212-102839';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -55,7 +55,19 @@ function makeFirestoreStore(uid, name = '') {
             const snap = await sharedRef(owner).get();
             if (!snap.exists) return null;
             const d = snap.data();
-            return { json: d.json, rev: d.rev || 0, members: d.members || [] };
+            return { json: d.json, rev: d.rev || 0, members: d.members || [], calJson: d.calJson || null, calRev: d.calRev || 0 };
+        },
+        // Shared calendar: its own fields in the same document (shared-calendar.js)
+        putSharedCalendar(owner, calJson, expectRev, force) {
+            const ref = sharedRef(owner);
+            return db.runTransaction(async tx => {
+                const snap = await tx.get(ref);
+                if (!snap.exists) throw new Error('the shared document is missing');
+                const rev = snap.data().calRev || 0;
+                if (!force && rev !== expectRev) return { conflict: true, rev };
+                tx.update(ref, { calJson, calRev: rev + 1, calUpdatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+                return { ok: true, rev: rev + 1 };
+            });
         },
         putShared(owner, json, expectRev, force, meta = {}) {
             const ref = sharedRef(owner);
@@ -73,7 +85,7 @@ function makeFirestoreStore(uid, name = '') {
             return sharedRef(owner).onSnapshot(snap => {
                 if (!snap.exists || snap.metadata.hasPendingWrites) return;
                 const d = snap.data();
-                callback({ json: d.json, rev: d.rev || 0, members: d.members || [] });
+                callback({ json: d.json, rev: d.rev || 0, members: d.members || [], calJson: d.calJson || null, calRev: d.calRev || 0 });
             }, e => console.warn('Shopping updates stopped:', e));
         },
         async getMembership(email) {
@@ -134,7 +146,7 @@ function initCloud() {
         signedInUser = { uid: user.uid, email: user.email, name: user.displayName };
         cloudStore = makeFirestoreStore(user.uid, user.displayName || user.email);
         hideSignIn();
-        // Someone has shared their shopping with this account: shopping only
+        // Someone has shared with this account: Shopping and Calendar only
         let share = null;
         try { share = await cloudStore.getMembership(user.email); } catch (e) { console.warn('Sharing check failed:', e); }
         if (share) await enterMemberMode(share);
@@ -158,11 +170,13 @@ async function signIn() {
 
 async function signOut() {
     if (shoppingHasUnsaved()) await saveSharedShopping();
+    if (calendarHasUnsaved()) await saveSharedCalendar();
     if (!memberMode && hasUnsavedChanges() && !(await saveData())) {
         if (!confirm('Your latest changes aren\'t saved. Sign out anyway and lose them?')) return;
     }
     markClean();
     stopSharedShopping();
+    stopSharedCalendar();
     shoppingState = null;
     memberMode = false;
     document.body?.classList.remove('member-mode');
@@ -205,6 +219,12 @@ async function openStartYear() {
         } catch (e) {
             console.warn('Shopping load failed:', e);
             setStatus('Couldn\'t load Shopping: ' + e.message, 'error');
+        }
+        try {
+            await startSharedCalendar(signedInUser?.uid || 'me');
+        } catch (e) {
+            console.warn('Calendar load failed:', e);
+            setStatus('Couldn\'t load the calendar: ' + e.message, 'error');
         }
         if (!found) setStatus('No data yet - Import your file, or just start entering', '');
     } catch (e) {
@@ -410,7 +430,7 @@ async function checkForRemoteChanges() {
 }
 
 function warnBeforeLeaving(e) {
-    if (!(memberMode ? false : hasUnsavedChanges()) && !shoppingHasUnsaved()) return;
+    if (!(memberMode ? false : hasUnsavedChanges()) && !shoppingHasUnsaved() && !calendarHasUnsaved()) return;
     e.preventDefault();
     e.returnValue = '';
 }
@@ -424,7 +444,8 @@ async function enterMemberMode(share) {
     markCleanAfterRender = true;
     try {
         await startSharedShopping(share.owner, { member: true, ownerName: share.ownerName || '' });
-        setStatus(`Shopping shared by ${share.ownerName || 'the owner'}`, '');
+        await startSharedCalendar(share.owner, { member: true });
+        setStatus(`Shared by ${share.ownerName || 'the owner'}`, '');
     } catch (e) {
         console.error('Shared shopping failed:', e);
         setStatus('Couldn\'t open the shared shopping: ' + e.message, 'error');
@@ -508,7 +529,8 @@ async function importDataTexts(texts) {
         const latest = Math.max(user?.currentYear ?? 0, ...years.map(y => y.data.financialYear));
         await cloudStore.setCurrentYear(latest);
         await openYear(latest);
-        setStatus(`Imported ${years.length} file${years.length > 1 ? 's' : ''}`, '');
+        const added = typeof absorbImportedEvents === 'function' ? absorbImportedEvents() : 0;
+        setStatus(`Imported ${years.length} file${years.length > 1 ? 's' : ''}${added ? ` (${added} calendar entr${added === 1 ? 'y' : 'ies'} added)` : ''}`, '');
         return true;
     } catch (e) {
         console.error('Import failed:', e);

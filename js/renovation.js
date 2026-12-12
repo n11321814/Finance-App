@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['renovation.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['renovation.js'] = '20261212-102839';
 // ================================================================
 // RENOVATION - Renovation costs
 // ================================================================

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261212-102839';
 // ================================================================
 // SHARED SHOPPING - the Shopping tab lives in its own document that
 // you own and can share with other Google accounts:
@@ -96,7 +96,10 @@ async function startSharedShopping(ownerUid, { member = false, ownerName = '', l
     // Only start syncing once it's loaded
     Object.assign(shopSync, { owner: ownerUid, member, ownerName, failures: 0 });
     adoptRemoteShopping(doc);
-    shopSync.unsubscribe = cloudStore.watchShared(ownerUid, onRemoteShopping);
+    shopSync.unsubscribe = cloudStore.watchShared(ownerUid, doc => {
+        onRemoteShopping(doc);
+        if (typeof onRemoteCalendar === 'function') onRemoteCalendar(doc);
+    });
 }
 
 function stopSharedShopping() {
@@ -217,7 +220,7 @@ function renderSharingCard() {
     return `
         <div class="card share-card">
             <div class="card-header"><div class="card-title">Sharing</div></div>
-            <div class="shop-aisle-hint">People you add sign in with Google and see only this Shopping tab. They can't see your finances.</div>
+            <div class="shop-aisle-hint">People you add sign in with Google and see only Shopping and the Calendar. They can't see your finances.</div>
             ${shopSync.members.map(m => `
                 <div class="shop-row"><span class="shop-name">${escapeHtml(m)}</span>
                     <button class="btn btn-outline btn-sm" onclick='stopSharingWith(${JSON.stringify(m).replace(/'/g, '&#39;')})'>Remove</button></div>`).join('')}

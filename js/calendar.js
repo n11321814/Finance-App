@@ -1,43 +1,112 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261212-102839';
 // ================================================================
-// CALENDAR - a week view you set up by dragging.
+// CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)
-//   Click an event           edit it (colour group, travel, repeat)
+//   Click an event           edit it (colour, travel, repeat, lock)
 //   Drag an event            move it to another day or time
-//   Drag its top or bottom   change its length (past midnight is fine)
+//   Drag its top or bottom   change its length
 //   Alt + drag               drop a copy
 //   Ctrl+C / Ctrl+V          copy, then paste where the mouse is
 //   Ctrl+Z                   undo
+// Each day runs 4am to 4am, so a late night stays in its own day.
 // Everything snaps to 15 minutes. Dragging or resizing one week of a
-// repeating event changes only that week: the series skips that date
-// and a one-off event takes its place.
+// repeating event changes only that week.
 //
-// An event whose end is at or before its start runs past midnight into
-// the next day (e.g. sleep 22:00 to 06:00). Travel before and after an
-// event is stored on the event in minutes and drawn striped.
+// The calendar is shared with the people Shopping is shared with
+// (see shared-calendar.js). Everyone can see every entry; an entry
+// someone else made is locked until they unlock it.
 // ================================================================
 
 let calendarWeekOffset = 0;
 
-const CAL_DAY_START_MIN = 0;
-const CAL_DAY_END_MIN = 24 * 60;
-const CAL_OPEN_AT_MIN = 6 * 60;     // the week opens scrolled to 6am
-const CAL_PX_PER_MIN = 0.9;
-const CAL_MAX_LANES = 3;
-const CAL_SNAP = 15;
 const DAY_MIN = 24 * 60;
+const CAL_DAY_OFFSET = 4 * 60;     // each day column starts at 4am
+const CAL_SNAP = 15;
+const CAL_MAX_LANES = 3;
+let calPx = 0.9;                   // pixels per minute, set to fit the screen
 
-// Colours offered for groups (no pinks; green/amber/red are for status)
-const CAL_PALETTE = ['#3b82f6', '#22d3ee', '#00d9a3', '#a855f7', '#6366f1', '#facc15', '#fb923c', '#64748b', '#a78bfa', '#0ea5e9'];
+// Colours offered for categories (no pinks; green/amber/red are for status)
+const CAL_PALETTE = ['#3b82f6', '#0ea5e9', '#22d3ee', '#14b8a6', '#00d9a3', '#6366f1',
+    '#8b5cf6', '#a855f7', '#facc15', '#fb923c', '#64748b', '#b45309'];
 
 // Selected occurrence { id, date }, copied event, last spot pointed at
-// in the grid { date, min }, and the undo history.
+// in the grid { date, min } (min from the start of date, may pass 24:00),
+// and the undo history.
 let calSelected = null;
 let calClipboard = null;
 let calTarget = null;
 let calUndoStack = [];
 let calEditing = null;   // { id, date, isNew }
 let calScrolledOnce = false;
+let calShowMineOnly = false;
+
+// ----------------------------------------------------------------
+// Where the calendar lives: the shared document when it's syncing,
+// otherwise this year's data (before sign-in, and in tests).
+// ----------------------------------------------------------------
+
+const calLocal = {
+    get events() { return appData.events || (appData.events = []); },
+    set events(v) { appData.events = v; },
+    get groups() {
+        if (!Array.isArray(appData.calendarGroups)) appData.calendarGroups = normalizeCalendarGroups(null);
+        return appData.calendarGroups;
+    },
+    set groups(v) { appData.calendarGroups = v; },
+    get sleep() { return appData.calSleep || (appData.calSleep = {}); },
+    set sleep(v) { appData.calSleep = v; }
+};
+
+function calData() {
+    return (typeof calSync !== 'undefined' && calSync.state) ? calSync.state : calLocal;
+}
+
+// Who's using the app right now
+function calMe() {
+    const u = typeof signedInUser !== 'undefined' ? signedInUser : null;
+    return u ? { uid: u.uid, name: u.name || u.email || 'You' } : { uid: 'me', name: 'You' };
+}
+
+// Shared with someone (or viewing someone else's)?
+function calIsShared() {
+    return typeof calSync !== 'undefined' && !!calSync.owner && (calSync.member || (typeof shopSync !== 'undefined' && shopSync.members.length > 0));
+}
+
+function calIsMine(ev) {
+    return !ev.createdBy || ev.createdBy.uid === calMe().uid;
+}
+
+// You can change your own entries, and anyone's they've unlocked
+function calCanEdit(ev) {
+    return !!ev && (calIsMine(ev) || !!ev.unlocked);
+}
+
+// Stop a change to someone else's locked entry, with a reason
+function calGuard(ev) {
+    if (calCanEdit(ev)) return true;
+    setStatus(`Locked: ${ev.createdBy?.name || 'they'} needs to unlock "${ev.title}" first`, 'error');
+    return false;
+}
+
+function calStamp(ev) {
+    ev.updatedBy = calMe();
+    ev.updatedAt = Date.now();
+}
+
+function calInitials(name) {
+    return String(name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+}
+
+function calAgo(ms) {
+    if (!ms) return '';
+    const d = new Date(ms), now = new Date();
+    const mins = Math.round((now - d) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins} min ago`;
+    if (mins < 24 * 60 && d.getDate() === now.getDate()) return `${Math.round(mins / 60)}h ago`;
+    return d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) + ' ' +
+        d.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+}
 
 // ----------------------------------------------------------------
 // Time helpers
@@ -53,7 +122,7 @@ function minutesToTime(min) {
     return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
 
-// Start and end of an event in minutes from the start of its day. An end
+// Start and end of an event in minutes from the start of its date. An end
 // at or before the start means it runs into the next day.
 function calSpan(ev) {
     const s = timeToMinutes(ev.startTime);
@@ -69,7 +138,7 @@ function endTimeToMinutes(t) {
 }
 
 function calTimeLabel(min) {
-    const h = Math.floor(min / 60) % 24, m = ((min % 60) + 60) % 60;
+    const h = Math.floor(((min % DAY_MIN) + DAY_MIN) % DAY_MIN / 60), m = ((min % 60) + 60) % 60;
     const hr = h % 12 === 0 ? 12 : h % 12;
     return `${hr}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`;
 }
@@ -102,13 +171,20 @@ function calAddDays(iso, n) {
     return toLocalISODate(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
 }
 
+// The day a moment belongs to in the 4am-4am view
+function calViewDay(date = new Date()) {
+    const d = new Date(date.getTime() - CAL_DAY_OFFSET * 60000);
+    return toLocalISODate(d);
+}
+
 // ----------------------------------------------------------------
-// Groups
+// Categories (colour groups). Travel and Sleep always exist.
 // ----------------------------------------------------------------
 
 function calGroups() {
-    if (!Array.isArray(appData.calendarGroups)) appData.calendarGroups = normalizeCalendarGroups(null);
-    return appData.calendarGroups;
+    const d = calData();
+    if (!Array.isArray(d.groups)) d.groups = normalizeCalendarGroups(null);
+    return d.groups;
 }
 
 function calGroup(id) {
@@ -140,26 +216,54 @@ function addCalendarGroup() {
 
 function renameCalendarGroup(id, name) {
     const g = calGroup(id);
-    if (g && name.trim()) g.name = name.trim();
+    if (g && name.trim()) g.name = name.trim().slice(0, 30);
     updateUI();
 }
 
+function setCalendarGroupColour(id, colour) {
+    const g = calGroup(id);
+    if (g && /^#[0-9a-f]{6}$/i.test(colour)) g.colour = colour;
+    calClosePalette();
+    updateUI();
+}
+
+// Older name: step to the next colour
 function cycleCalendarGroupColour(id) {
     const g = calGroup(id);
     if (!g) return;
     const i = CAL_PALETTE.indexOf(g.colour);
-    g.colour = CAL_PALETTE[(i + 1) % CAL_PALETTE.length];
-    updateUI();
+    setCalendarGroupColour(id, CAL_PALETTE[(i + 1) % CAL_PALETTE.length]);
 }
 
 function deleteCalendarGroup(id) {
     if (id === 'travel' || id === 'sleep') return;
     const g = calGroup(id);
-    const used = (appData.events || []).filter(e => e.group === id).length;
-    if (used && !confirm(`Remove "${g?.name}"? ${used} event${used === 1 ? '' : 's'} will lose their colour.`)) return;
-    appData.calendarGroups = calGroups().filter(x => x.id !== id);
-    (appData.events || []).forEach(e => { if (e.group === id) e.group = ''; });
+    const used = calData().events.filter(e => e.group === id).length;
+    if (used && !confirm(`Remove "${g?.name}"? ${used} entr${used === 1 ? 'y' : 'ies'} will lose ${used === 1 ? 'its' : 'their'} colour.`)) return;
+    calData().groups = calGroups().filter(x => x.id !== id);
+    calData().events.forEach(e => { if (e.group === id) e.group = ''; });
     updateUI();
+}
+
+// Colour picker next to a category's swatch
+function calOpenPalette(id, btn) {
+    calClosePalette();
+    const g = calGroup(id);
+    if (!g) return;
+    const pop = document.createElement('div');
+    pop.id = 'calPalette';
+    pop.className = 'cal-palette';
+    pop.innerHTML = CAL_PALETTE.map(c =>
+        `<button class="cal-palette-swatch ${c === g.colour ? 'on' : ''}" style="--c:${c}" title="${c}" onclick="setCalendarGroupColour('${escapeHtml(id)}','${c}')"></button>`).join('');
+    document.body.appendChild(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px';
+    pop.style.top = (r.bottom + 6) + 'px';
+}
+
+function calClosePalette() {
+    const p = typeof document !== 'undefined' && document.getElementById ? document.getElementById('calPalette') : null;
+    if (p && p.remove) p.remove();
 }
 
 // ----------------------------------------------------------------
@@ -170,7 +274,7 @@ function isRecurring(ev) {
     return !!ev.recurrence && ev.recurrence !== 'none';
 }
 
-// Does the event start on this day?
+// Does the event start on this date?
 function eventOccursOn(event, day) {
     const origin = parseLocalDate(event.date);
     if (!origin || isNaN(origin.getTime())) return false;
@@ -194,57 +298,53 @@ function eventOccursOn(event, day) {
 }
 
 function getEventsForDay(day) {
-    return (appData.events || []).filter(e => eventOccursOn(e, day));
+    return calData().events.filter(e => eventOccursOn(e, day));
 }
 
-// Everything to draw (or count) on one day: event pieces and travel
-// pieces, including the part of last night's event that runs past
-// midnight and travel that spills over from the day before or after.
-// Minutes are from the start of `day`.
-function calDayPieces(day) {
+// Everything to draw (or count) in one day column, 4am to 4am: event
+// pieces, travel pieces and your sleep. Minutes are from 4am that day
+// (0 to 1440). `mineOnly` leaves out other people's entries.
+function calDayPieces(day, mineOnly = calShowMineOnly) {
     const iso = toLocalISODate(day);
     const pieces = [];
+    const clip = (a, b) => [Math.max(0, a), Math.min(DAY_MIN, b)];
     for (let k = -1; k <= 1; k++) {
         const occDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + k);
         const occ = toLocalISODate(occDay);
-        const off = k * DAY_MIN;    // minutes to add to the event's own times
-        (appData.events || []).forEach(ev => {
+        const off = k * DAY_MIN - CAL_DAY_OFFSET;   // event minutes -> this column
+        calData().events.forEach(ev => {
+            if (mineOnly && !calIsMine(ev)) return;
             if (!eventOccursOn(ev, occDay)) return;
             const { s, e } = calSpan(ev);
-            const clip = (a, b) => [Math.max(0, a + off), Math.min(DAY_MIN, b + off)];
-            const [a, b] = clip(s, e);
-            if (b > a) pieces.push({ kind: 'event', ev, occ, start: a, end: b, realStart: a === s + off, realEnd: b === e + off, off });
+            const [a, b] = clip(s + off, e + off);
+            if (b > a) pieces.push({ kind: 'event', ev, occ, start: a, end: b, realStart: a === s + off, realEnd: b === e + off });
             if (ev.travelBefore) {
-                const [ta, tb] = clip(s - ev.travelBefore, s);
+                const [ta, tb] = clip(s - ev.travelBefore + off, s + off);
                 if (tb > ta) pieces.push({ kind: 'travel', ev, occ, start: ta, end: tb, side: 'before' });
             }
             if (ev.travelAfter) {
-                const [ta, tb] = clip(e, e + ev.travelAfter);
+                const [ta, tb] = clip(e + off, e + ev.travelAfter + off);
                 if (tb > ta) pieces.push({ kind: 'travel', ev, occ, start: ta, end: tb, side: 'after' });
             }
         });
     }
-    // Sleep: tonight from bedtime, and the end of last night's sleep
-    for (let k = -1; k <= 0; k++) {
-        const nightDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + k);
-        const n = typeof calSleepNight === 'function' ? calSleepNight(toLocalISODate(nightDay)) : null;
-        if (!n) continue;
-        const off = k * DAY_MIN;
-        const a = Math.max(0, n.bedMin + off), b = Math.min(DAY_MIN, n.wakeMin + off);
-        if (b > a) pieces.push({ kind: 'sleep', night: n.night, sleep: n, start: a, end: b, realStart: a === n.bedMin + off, realEnd: b === n.wakeMin + off });
+    // Your sleep: until you get up, and from bedtime to 4am
+    if (typeof calSleepFor === 'function') {
+        const sl = calSleepFor(iso);
+        if (sl.wake > CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'morning', start: 0, end: sl.wake - CAL_DAY_OFFSET, sleep: sl });
+        if (sl.bed < DAY_MIN + CAL_DAY_OFFSET) pieces.push({ kind: 'sleep', part: 'night', start: sl.bed - CAL_DAY_OFFSET, end: DAY_MIN, sleep: sl });
     }
     return pieces.map(p => ({ ...p, day: iso }));
 }
 
 function getWeekStart(offset) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = parseLocalDate(calViewDay());
     const dow = (today.getDay() + 6) % 7;
     return new Date(today.getFullYear(), today.getMonth(), today.getDate() - dow + offset * 7);
 }
 
 function calFindEvent(id) {
-    return (appData.events || []).find(e => e.id === id);
+    return calData().events.find(e => e.id === id);
 }
 
 // ----------------------------------------------------------------
@@ -252,15 +352,18 @@ function calFindEvent(id) {
 // ----------------------------------------------------------------
 
 function calPushUndo() {
-    calUndoStack.push(JSON.stringify({ events: appData.events || [], sleep: appData.sleep || null }));
+    const d = calData();
+    calUndoStack.push(JSON.stringify({ events: d.events, groups: d.groups, sleep: d.sleep }));
     if (calUndoStack.length > 40) calUndoStack.shift();
 }
 
 function calUndo() {
     if (!calUndoStack.length) { setStatus('Nothing to undo', 'error'); return; }
     const snap = JSON.parse(calUndoStack.pop());
-    appData.events = snap.events;
-    if (snap.sleep) appData.sleep = snap.sleep;
+    const d = calData();
+    d.events = snap.events;
+    if (snap.groups) d.groups = snap.groups;
+    if (snap.sleep) d.sleep = snap.sleep;
     calSelected = null;
     calCloseEditor(true);
     updateUI();
@@ -277,36 +380,45 @@ function calPlace(date, startMin, endMin) {
     return { date: calAddDays(date, shift), startTime: minutesToTime(start), endTime: minutesToTime(end > DAY_MIN ? end - DAY_MIN : end) };
 }
 
+function calNewEvent(fields) {
+    const me = calMe(), now = Date.now();
+    return {
+        id: genId(), title: '', details: '', recurrence: 'none', recurrenceEnd: null, skip: [],
+        group: '', travelBefore: 0, travelAfter: 0, unlocked: false,
+        createdBy: me, createdAt: now, updatedBy: me, updatedAt: now, ...fields
+    };
+}
+
 // Move (or copy) one occurrence. Times are minutes from the start of
 // toDate and may run past midnight. A one-off event just moves. One week
 // of a repeating event is split off as a one-off. Returns the id of the
-// event that now sits in the new spot.
+// event that now sits in the new spot (null if it's locked).
 function calMoveOccurrence(id, fromDate, toDate, startMin, endMin, copy = false) {
     const ev = calFindEvent(id);
     if (!ev) return null;
+    if (!copy && !calGuard(ev)) return null;
     calPushUndo();
     const times = calPlace(toDate, startMin, endMin);
     if (!copy && !isRecurring(ev)) {
         Object.assign(ev, times);
+        calStamp(ev);
         return ev.id;
     }
-    if (!copy) ev.skip = [...new Set([...(ev.skip || []), fromDate])];
-    const one = {
-        id: genId(), title: ev.title, details: ev.details || '', recurrence: 'none', recurrenceEnd: null, skip: [],
-        group: ev.group || '', travelBefore: ev.travelBefore || 0, travelAfter: ev.travelAfter || 0, ...times
-    };
-    appData.events.push(one);
+    if (!copy) { ev.skip = [...new Set([...(ev.skip || []), fromDate])]; calStamp(ev); }
+    // A copy is yours; a week split off keeps its maker and lock
+    const one = calNewEvent({
+        title: ev.title, details: ev.details || '', group: ev.group || '',
+        travelBefore: ev.travelBefore || 0, travelAfter: ev.travelAfter || 0, ...times,
+        ...(copy ? {} : { createdBy: ev.createdBy || calMe(), createdAt: ev.createdAt || Date.now(), unlocked: !!ev.unlocked })
+    });
+    calData().events.push(one);
     return one.id;
 }
 
 function calCreateEvent(date, startMin, endMin, title = '', extra = {}) {
     calPushUndo();
-    const ev = {
-        id: genId(), title, details: '', recurrence: 'none', recurrenceEnd: null, skip: [],
-        group: '', travelBefore: 0, travelAfter: 0, ...extra, ...calPlace(date, startMin, endMin)
-    };
-    appData.events = appData.events || [];
-    appData.events.push(ev);
+    const ev = calNewEvent({ title, ...extra, ...calPlace(date, startMin, endMin) });
+    calData().events.push(ev);
     return ev;
 }
 
@@ -349,12 +461,22 @@ function calDuplicate(id, date) {
 // Delete one week of a repeating event, or a whole event.
 function calDeleteOccurrence(id, date, wholeSeries = false) {
     const ev = calFindEvent(id);
-    if (!ev) return;
+    if (!ev || !calGuard(ev)) return;
     calPushUndo();
-    if (isRecurring(ev) && !wholeSeries) ev.skip = [...new Set([...(ev.skip || []), date])];
-    else appData.events = appData.events.filter(e => e.id !== id);
+    if (isRecurring(ev) && !wholeSeries) { ev.skip = [...new Set([...(ev.skip || []), date])]; calStamp(ev); }
+    else calData().events = calData().events.filter(e => e.id !== id);
     if (calSelected && calSelected.id === id) calSelected = null;
     calCloseEditor(true);
+    updateUI();
+}
+
+// Let others change one of your entries, or lock it again
+function calSetUnlocked(id, on) {
+    const ev = calFindEvent(id);
+    if (!ev || !calIsMine(ev)) return;
+    calPushUndo();
+    ev.unlocked = !!on;
+    calStamp(ev);
     updateUI();
 }
 
@@ -362,47 +484,50 @@ function calDeleteOccurrence(id, date, wholeSeries = false) {
 // already carry on, and anything already there isn't doubled up.
 function calCopyWeekToNext(weekStart = getWeekStart(calWeekOffsetSafe())) {
     const start = toLocalISODate(weekStart), end = calAddDays(start, 6);
-    const events = appData.events || [];
+    const events = calData().events;
     const key = e => `${e.date}|${e.startTime}|${e.endTime}|${e.title}`;
     const have = new Set(events.map(key));
     const copies = events
-        .filter(e => !isRecurring(e) && e.date >= start && e.date <= end)
-        .map(e => ({ ...e, id: genId(), skip: [], date: calAddDays(e.date, 7) }))
+        .filter(e => !isRecurring(e) && e.date >= start && e.date <= end && (!calShowMineOnly || calIsMine(e)))
+        .map(e => calNewEvent({ title: e.title, details: e.details || '', group: e.group || '', startTime: e.startTime, endTime: e.endTime,
+            travelBefore: e.travelBefore || 0, travelAfter: e.travelAfter || 0, date: calAddDays(e.date, 7) }))
         .filter(e => !have.has(key(e)));
     if (!copies.length) { setStatus('Nothing new to copy', 'error'); return 0; }
     calPushUndo();
     events.push(...copies);
-    appData.events = events;
     calendarWeekOffset = calWeekOffsetSafe() + 1;
     updateUI();
-    setStatus(`Copied ${copies.length} event${copies.length === 1 ? '' : 's'} to next week`, 'success');
+    setStatus(`Copied ${copies.length} entr${copies.length === 1 ? 'y' : 'ies'} to next week`, 'success');
     return copies.length;
 }
 
 function calWeekOffsetSafe() { return calendarWeekOffset || 0; }
 
 function deleteEvent(id) {
+    const ev = calFindEvent(id);
+    if (!ev || !calGuard(ev)) return;
     calPushUndo();
-    appData.events = (appData.events || []).filter(e => e.id !== id);
+    calData().events = calData().events.filter(e => e.id !== id);
     updateUI();
 }
 
 function deleteEventPrompt(id) {
-    const title = calFindEvent(id)?.title || 'this event';
-    if (confirm(`Delete "${title}"? If it repeats, this removes every week.`)) deleteEvent(id);
+    const ev = calFindEvent(id);
+    if (!ev || !calGuard(ev)) return;
+    if (confirm(`Delete "${ev.title || 'this entry'}"? If it repeats, this removes every week.`)) deleteEvent(id);
 }
 
 // Quick add: a one hour event at the spot last clicked, or 9am today
 function calQuickAdd() {
     const week = getWeekStart(calWeekOffsetSafe());
-    const today = toLocalISODate(new Date());
+    const today = calViewDay();
     const inWeek = today >= toLocalISODate(week) && today <= calAddDays(toLocalISODate(week), 6);
     const date = calTarget?.date || (inWeek ? today : toLocalISODate(week));
     const start = calTarget?.min ?? 9 * 60;
     const ev = calCreateEvent(date, start, start + 60);
-    calSelected = { id: ev.id, date };
+    calSelected = { id: ev.id, date: ev.date };
     renderCalendar();
-    calOpenEditor(ev.id, date, true);
+    calOpenEditor(ev.id, ev.date, true);
 }
 
 function calendarShiftWeek(delta) {
@@ -417,6 +542,11 @@ function calendarGoToday() {
     calCloseEditor(true);
     renderCalendar();
     renderTimeSummary();
+}
+
+function calToggleMineOnly(on) {
+    calShowMineOnly = !!on;
+    renderCalendar();
 }
 
 // ----------------------------------------------------------------
@@ -451,22 +581,37 @@ function layoutDayEvents(items) {
     return { visible, overflowCount: overflowItems.length, overflowItems };
 }
 
+// Pixels per minute so the whole 24 hours fits on screen (phones scroll)
+function calComputeScale(grid) {
+    if (typeof window === 'undefined' || !grid.getBoundingClientRect) return calPx;
+    if (window.innerWidth <= 700) return 0.9;
+    if (!grid.offsetParent) return calPx;   // tab hidden: keep what we had
+    const top = grid.getBoundingClientRect().top + (window.scrollY || 0);
+    const header = 38, bottomRoom = 18;
+    const avail = window.innerHeight - top - header - bottomRoom;
+    return Math.max(0.42, Math.min(1.1, avail / DAY_MIN));
+}
+
 // ----------------------------------------------------------------
 // Render
 // ----------------------------------------------------------------
+
+const LOCK_ICON = '<svg class="ev-lock" viewBox="0 0 16 16" aria-label="Locked"><path fill="currentColor" d="M4 7V5a4 4 0 1 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 1 0-4 0v2z"/></svg>';
 
 function renderCalendar() {
     const grid = document.getElementById('calendarGrid');
     if (!grid) return;
     calInitInput(grid);
+    calPx = calComputeScale(grid);
+    const px = calPx;
     const weekStart = getWeekStart(calWeekOffsetSafe());
-    const todayIso = toLocalISODate(new Date());
+    const todayIso = calViewDay();
     const days = Array.from({ length: 7 }, (_, i) => new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i));
 
     const fmtOpt = { day: 'numeric', month: 'short' };
     const label = document.getElementById('calendarWeekLabel');
-    if (label) label.textContent = (calWeekOffsetSafe() === 0 ? 'This Week · ' : '') +
-        `${weekStart.toLocaleDateString('en-AU', fmtOpt)} - ${days[6].toLocaleDateString('en-AU', fmtOpt)}`;
+    if (label) label.textContent = (calWeekOffsetSafe() === 0 ? 'This week · ' : '') +
+        `${weekStart.toLocaleDateString('en-AU', fmtOpt)} – ${days[6].toLocaleDateString('en-AU', fmtOpt)}`;
     const pasteBtn = document.getElementById('calPasteBtn');
     if (pasteBtn) {
         pasteBtn.style.display = calClipboard ? '' : 'none';
@@ -474,30 +619,43 @@ function renderCalendar() {
     }
     const undoBtn = document.getElementById('calUndoBtn');
     if (undoBtn) undoBtn.disabled = !calUndoStack.length;
+    const mine = document.getElementById('calMineToggle');
+    if (mine && mine.querySelector) {
+        mine.style.display = calIsShared() ? '' : 'none';
+        const box = mine.querySelector('input');
+        if (box) box.checked = calShowMineOnly;
+    }
 
     const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const gridHeight = (CAL_DAY_END_MIN - CAL_DAY_START_MIN) * CAL_PX_PER_MIN;
-    const y = min => (min - CAL_DAY_START_MIN) * CAL_PX_PER_MIN;
+    const gridHeight = DAY_MIN * px;
+    const y = min => min * px;
+    const real = dm => dm + CAL_DAY_OFFSET;     // column minutes -> clock minutes
+    const labelEvery = px < 0.55 ? 120 : 60;
 
     let headerCells = `<div class="calendar-header-cell corner"></div>`;
     days.forEach((d, i) => {
-        headerCells += `<div class="calendar-header-cell ${toLocalISODate(d) === todayIso ? 'is-today' : ''}">
+        const iso = toLocalISODate(d);
+        headerCells += `<div class="calendar-header-cell ${iso === todayIso ? 'is-today' : ''} ${i >= 5 ? 'weekend' : ''}">
             ${dayNames[i]}<span class="daynum">${d.getDate()}</span></div>`;
     });
 
     let timeAxis = `<div class="calendar-time-col" style="height:${gridHeight}px;">`;
-    for (let m = CAL_DAY_START_MIN + 60; m < CAL_DAY_END_MIN; m += 60) {
-        timeAxis += `<span class="calendar-time-label" style="top:${y(m)}px;">${calTimeLabel(m)}</span>`;
+    for (let m = 60; m < DAY_MIN; m += 60) {
+        if (m % labelEvery === 0) timeAxis += `<span class="calendar-time-label" style="top:${y(m)}px;">${calTimeLabel(real(m))}</span>`;
     }
     timeAxis += `</div>`;
 
     let lines = '';
-    for (let m = CAL_DAY_START_MIN; m <= CAL_DAY_END_MIN; m += 30) {
-        lines += `<div class="calendar-hour-line ${m % 60 ? 'half' : ''}" style="top:${y(m)}px;"></div>`;
+    for (let m = 60; m < DAY_MIN; m += 60) {
+        lines += `<div class="calendar-hour-line ${real(m) % DAY_MIN === 0 ? 'midnight' : ''}" style="top:${y(m)}px;"></div>`;
     }
 
+    // Now line on today's column
+    const now = new Date();
+    const nowDm = ((now.getHours() * 60 + now.getMinutes()) - CAL_DAY_OFFSET + DAY_MIN) % DAY_MIN;
+
     let dayCols = '';
-    days.forEach(day => {
+    days.forEach((day, i) => {
         const iso = toLocalISODate(day);
         const pieces = calDayPieces(day);
         const items = pieces.filter(p => p.kind === 'event').map(p => ({ ...p, startMin: p.start, endMin: p.end }));
@@ -505,66 +663,73 @@ function renderCalendar() {
         const laneOf = new Map(visible.map(v => [v.ev.id + '|' + v.occ, v]));
 
         let blocks = '';
-        // Sleep bands at the back, with grab edges and labels
+        // Sleep shading at the back, then travel, then events, then the sleep bars
+        const sleepColour = calGroupColour('sleep');
         pieces.filter(p => p.kind === 'sleep').forEach(p => {
-            const n = p.sleep;
-            blocks += `<div class="cal-sleep ${n.custom ? 'custom' : ''}" style="top:${y(p.start)}px;height:${(p.end - p.start) * CAL_PX_PER_MIN}px;--c:${calGroupColour('sleep')};">
-                ${p.realStart ? `<div class="sleep-handle top" data-night="${n.night}" data-edge="bed" title="Drag to change bedtime"></div>
-                    <button class="sleep-label" data-night="${n.night}" onclick="calOpenSleepEditor('${n.night}', event.clientX, event.clientY)">Bed ${calTimeLabel(n.bedMin)}</button>` : ''}
-                ${p.realEnd ? `<button class="sleep-label bottom" data-night="${n.night}" onclick="calOpenSleepEditor('${n.night}', event.clientX, event.clientY)">Up ${calTimeLabel(n.wakeMin)} · ${calDuration(n.wakeMin - n.bedMin)}</button>
-                    <div class="sleep-handle bottom" data-night="${n.night}" data-edge="wake" title="Drag to change wake time"></div>` : ''}
-            </div>`;
+            blocks += `<div class="cal-sleep ${p.part}" style="top:${y(p.start)}px;height:${(p.end - p.start) * px}px;--c:${sleepColour};"></div>`;
         });
-        // Travel first so events sit on top
         pieces.filter(p => p.kind === 'travel').forEach(p => {
             const v = laneOf.get(p.ev.id + '|' + p.occ);
             const w = v ? 100 / v.totalLanes : 100, lane = v ? v.lane : 0;
             blocks += `<div class="cal-travel" data-id="${escapeHtml(p.ev.id)}" data-date="${p.occ}"
-                style="top:${y(p.start)}px;height:${(p.end - p.start) * CAL_PX_PER_MIN}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px);--c:${calGroupColour('travel')};"
+                style="top:${y(p.start)}px;height:${(p.end - p.start) * px}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px);--c:${calGroupColour('travel')};"
                 title="Travel ${calDuration(p.side === 'before' ? p.ev.travelBefore : p.ev.travelAfter)}"></div>`;
         });
         visible.forEach(p => {
             const { ev, start, end, lane, totalLanes, occ } = p;
-            const height = Math.max(18, (end - start) * CAL_PX_PER_MIN);
+            const height = Math.max(14, (end - start) * px);
             const w = 100 / totalLanes;
             const selected = calSelected && calSelected.id === ev.id && calSelected.date === occ;
-            const showTime = height >= 28;
-            const showDetails = ev.details && height >= (totalLanes === 1 ? 40 : 52);
-            const colour = ev.group ? calGroupColour(ev.group) : '';
-            const style = colour ? `--ev:${colour};--ev-ink:${calTextColour(colour)};` : '';
+            const colour = ev.group ? calGroupColour(ev.group) : '#00d9a3';
             const { s, e } = calSpan(ev);
+            const mineEv = calIsMine(ev), locked = !calCanEdit(ev);
+            const tall = height >= 30, roomy = height >= 46;
+            const who = calIsShared() && !mineEv ? `<span class="ev-who" title="Added by ${escapeHtml(ev.createdBy?.name || '')}">${escapeHtml(calInitials(ev.createdBy?.name))}</span>` : '';
             blocks += `
-                <div class="calendar-event ${colour ? 'grouped' : ''} ${isRecurring(ev) ? 'recurring' : ''} ${selected ? 'selected' : ''}"
-                     data-id="${escapeHtml(ev.id)}" data-date="${occ}" data-off="${p.off}" data-start="${start}" data-end="${end}"
+                <div class="calendar-event ${isRecurring(ev) ? 'recurring' : ''} ${selected ? 'selected' : ''} ${mineEv ? '' : 'theirs'} ${locked ? 'locked' : ''} ${tall ? '' : 'short'}"
+                     data-id="${escapeHtml(ev.id)}" data-date="${occ}" data-start="${start}" data-end="${end}"
                      data-real-start="${p.realStart ? 1 : 0}" data-real-end="${p.realEnd ? 1 : 0}"
-                     style="${style}top:${y(start)}px;height:${height}px;left:calc(${lane * w}% + 2px);width:calc(${w}% - 4px);"
-                     title="${escapeHtml(ev.title + (ev.details ? ' - ' + ev.details : ''))}">
-                    <span class="ev-title">${escapeHtml(ev.title || 'New event')}${isRecurring(ev) ? ' <span class="ev-repeat">↻</span>' : ''}</span>
-                    ${showTime ? `<span class="ev-time">${calTimeLabel(s)} - ${calTimeLabel(e)}</span>` : ''}
-                    ${showDetails ? `<span class="ev-details">${escapeHtml(ev.details)}</span>` : ''}
+                     style="--ev:${colour};--ev-ink:${calTextColour(colour)};top:${y(start)}px;height:${height}px;left:calc(${lane * w}% + 1px);width:calc(${w}% - 2px);"
+                     title="${escapeHtml(`${ev.title} · ${calTimeLabel(s)} – ${calTimeLabel(e)}${ev.details ? '\n' + ev.details : ''}${ev.createdBy && calIsShared() ? '\nAdded by ' + ev.createdBy.name : ''}`)}">
+                    <span class="ev-title">${locked ? LOCK_ICON : ''}${who}${escapeHtml(ev.title || 'New entry')}${isRecurring(ev) ? ' <span class="ev-repeat">↻</span>' : ''}</span>
+                    ${tall ? `<span class="ev-time">${calTimeLabel(s)} – ${calTimeLabel(e)}</span>` : ''}
+                    ${roomy && ev.details && totalLanes === 1 ? `<span class="ev-details">${escapeHtml(ev.details)}</span>` : ''}
                 </div>`;
         });
         if (overflowCount > 0) {
-            const top = y(Math.min(...overflowItems.map(i => i.startMin)));
+            const top = y(Math.min(...overflowItems.map(it => it.startMin)));
             const w = 100 / CAL_MAX_LANES;
-            const titles = overflowItems.map(i => `${i.ev.title} (${i.ev.startTime}-${i.ev.endTime})`).join(', ');
-            blocks += `<div class="calendar-event overflow" style="top:${top}px;height:22px;left:calc(${(CAL_MAX_LANES - 1) * w}% + 2px);width:calc(${w}% - 4px);"
+            const titles = overflowItems.map(it => `${it.ev.title} (${it.ev.startTime}-${it.ev.endTime})`).join(', ');
+            blocks += `<div class="calendar-event overflow" style="top:${top}px;height:20px;left:calc(${(CAL_MAX_LANES - 1) * w}% + 1px);width:calc(${w}% - 2px);"
                 data-msg="${escapeHtml(overflowCount + ' more: ' + titles)}" onclick="alert(this.dataset.msg)" title="${escapeHtml(titles)}">
                 <span class="ev-title">+${overflowCount} more</span></div>`;
         }
+        // Your get-up and bedtime bars (drag them up and down this day)
+        if (typeof calSleepFor === 'function') {
+            const sl = calSleepFor(iso);
+            const nightLen = calSleepLength(iso);
+            blocks += `
+                <div class="sleep-bar wake ${sl.custom ? 'custom' : ''}" data-date="${iso}" data-kind="wake" style="top:${y(sl.wake - CAL_DAY_OFFSET)}px;--c:${sleepColour};" title="Get up · drag to change">
+                    <span class="sleep-tag">Up ${calTimeLabel(sl.wake)}</span></div>
+                <div class="sleep-bar bed ${sl.custom ? 'custom' : ''}" data-date="${iso}" data-kind="bed" style="top:${y(sl.bed - CAL_DAY_OFFSET)}px;--c:${sleepColour};" title="Bedtime · drag to change">
+                    <span class="sleep-tag">Bed ${calTimeLabel(sl.bed)}${nightLen ? ' · ' + calDuration(nightLen) : ''}</span></div>`;
+        }
         const target = calTarget && calTarget.date === iso && calTarget.min !== undefined && !calTarget.hover
-            ? `<div class="cal-target" style="top:${y(calTarget.min)}px;"></div>` : '';
-        dayCols += `<div class="calendar-day-col ${iso === todayIso ? 'is-today' : ''}" data-date="${iso}" style="height:${gridHeight}px;">${lines}${target}${blocks}</div>`;
+            ? `<div class="cal-target" style="top:${y(calTarget.min - CAL_DAY_OFFSET)}px;"></div>` : '';
+        const nowLine = iso === todayIso ? `<div class="cal-now" style="top:${y(nowDm)}px;"></div>` : '';
+        dayCols += `<div class="calendar-day-col ${iso === todayIso ? 'is-today' : ''} ${i >= 5 ? 'weekend' : ''}" data-date="${iso}" style="height:${gridHeight}px;">${lines}${target}${blocks}${nowLine}</div>`;
     });
 
     grid.innerHTML = `<div class="calendar-grid">${headerCells}${timeAxis}${dayCols}</div>`;
-    if (!calScrolledOnce && grid.offsetHeight) {
-        grid.scrollTop = (CAL_OPEN_AT_MIN - CAL_DAY_START_MIN) * CAL_PX_PER_MIN;
+    if (grid.classList) grid.classList.toggle('fits', typeof window !== 'undefined' && window.innerWidth > 700);
+    if (!calScrolledOnce && grid.offsetHeight && typeof window !== 'undefined' && window.innerWidth <= 700) {
+        grid.scrollTop = (6 * 60 - CAL_DAY_OFFSET) * px;   // phones open at 6am
         calScrolledOnce = true;
     }
     if (calEditing) calPositionEditor();
     renderCalendarGroups();
     if (typeof renderSleepCard === 'function') renderSleepCard();
+    if (typeof refreshCalendarSync === 'function') refreshCalendarSync();
 }
 
 const RECURRENCE_LABELS = { none: '', daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -572,9 +737,11 @@ const RECURRENCE_LABELS = { none: '', daily: 'Daily', weekdays: 'Weekdays', week
 function renderEventList() {
     const container = document.getElementById('eventList');
     if (!container) return;
-    const events = appData.events || [];
+    const events = calData().events;
+    const count = document.getElementById('eventListCount');
+    if (count) count.textContent = events.length ? `(${events.length})` : '';
     if (events.length === 0) {
-        container.innerHTML = `<div class="empty-state"><div class="icon">🗓️</div><div class="message">No events yet</div><div class="sub">Drag on the week above to add one</div></div>`;
+        container.innerHTML = `<div class="tax-dim">Nothing yet. Drag on the week to add an entry.</div>`;
         return;
     }
     const sorted = [...events].sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime));
@@ -582,9 +749,9 @@ function renderEventList() {
         <div class="event-list-item">
             <div class="ev-main">
                 <span class="ev-name"><span class="cal-dot" style="background:${ev.group ? calGroupColour(ev.group) : 'var(--mint)'}"></span>${escapeHtml(ev.title)}${RECURRENCE_LABELS[ev.recurrence] ? `<span class="recur-tag">${RECURRENCE_LABELS[ev.recurrence]}</span>` : ''}</span>
-                <span class="ev-meta">${escapeHtml(`${ev.date} · ${ev.startTime}-${ev.endTime}${ev.details ? ' · ' + ev.details : ''}${ev.recurrenceEnd ? ' · until ' + ev.recurrenceEnd : ''}`)}</span>
+                <span class="ev-meta">${escapeHtml(`${ev.date} · ${ev.startTime}-${ev.endTime}${ev.createdBy && calIsShared() ? ' · ' + ev.createdBy.name : ''}`)}</span>
             </div>
-            <button class="delete-btn" onclick="deleteEventPrompt('${escapeHtml(ev.id)}')">✕</button>
+            ${calCanEdit(ev) ? `<button class="delete-btn" onclick="deleteEventPrompt('${escapeHtml(ev.id)}')">✕</button>` : ''}
         </div>`).join('');
 }
 
@@ -593,7 +760,7 @@ function renderCalendarGroups() {
     if (!box) return;
     box.innerHTML = calGroups().map(g => `
         <div class="cal-group-row">
-            <button class="cal-swatch" style="background:${g.colour}" onclick="cycleCalendarGroupColour('${escapeHtml(g.id)}')" title="Change colour"></button>
+            <button class="cal-swatch" style="background:${g.colour}" onclick="calOpenPalette('${escapeHtml(g.id)}', this)" title="Pick a colour"></button>
             <input type="text" class="inline-edit" value="${escapeHtml(g.name)}" onchange="renameCalendarGroup('${escapeHtml(g.id)}', this.value)" />
             ${g.id === 'travel' || g.id === 'sleep' ? '<span class="cal-group-fixed">built in</span>'
                 : `<button class="delete-btn" onclick="deleteCalendarGroup('${escapeHtml(g.id)}')" title="Remove">✕</button>`}
@@ -601,19 +768,20 @@ function renderCalendarGroups() {
 }
 
 // ----------------------------------------------------------------
-// Time summary: hours per group, travel, sleep and free time
+// Time summary: your hours per category, travel, sleep and free time
 // ----------------------------------------------------------------
 
-// Minutes per group for the week starting `weekStart` (a Monday), plus
-// free time: hours in the week with nothing booked (travel counts as
-// booked). Overlapping events each count for their own group.
+// Minutes per category for the week starting `weekStart` (a Monday),
+// counting only your own entries and your sleep, plus free time: time
+// with nothing booked. Overlapping entries each count for their own
+// category.
 function calWeekTime(weekStart) {
     const byGroup = {};
     let hasEvents = false;   // sleep alone doesn't make a week count in averages
-    const marks = [];   // [start, end] in minutes from the start of the week
+    const marks = [];        // [start, end] in minutes from 4am Monday
     for (let i = 0; i < 7; i++) {
         const day = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i);
-        calDayPieces(day).forEach(p => {
+        calDayPieces(day, true).forEach(p => {
             const key = p.kind === 'travel' ? 'travel' : p.kind === 'sleep' ? 'sleep' : (p.ev.group && calGroup(p.ev.group) ? p.ev.group : '');
             byGroup[key] = (byGroup[key] || 0) + (p.end - p.start);
             marks.push([i * DAY_MIN + p.start, i * DAY_MIN + p.end]);
@@ -635,14 +803,13 @@ function renderTimeSummary() {
     const weekStart = getWeekStart(calWeekOffsetSafe());
     const all = [0, 1, 2, 3].map(n => calWeekTime(new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - n * 7)));
     const thisWeek = all[0];
-    // Average only the weeks that have something in them
     const filled = all.filter(w => !w.empty);
     const weeks = filled.length ? filled : [thisWeek];
     const avg = key => weeks.reduce((t, w) => t + (key === 'free' ? w.free : (w.byGroup[key] || 0)), 0) / weeks.length;
     const hrs = m => (m / 60).toFixed(1).replace(/\.0$/, '') + 'h';
     const rows = [
         ...calGroups().map(g => ({ key: g.id, name: g.name, colour: g.colour })),
-        { key: '', name: 'No group', colour: '#00d9a3' }
+        { key: '', name: 'No category', colour: '#00d9a3' }
     ].filter(r => (thisWeek.byGroup[r.key] || 0) > 0 || avg(r.key) > 0);
     rows.push({ key: 'free', name: 'Free time', colour: null });
     const total = 7 * DAY_MIN;
@@ -653,7 +820,7 @@ function renderTimeSummary() {
     box.innerHTML = `
         <div class="cal-time-bar">${bar}</div>
         <table class="cal-time-table">
-            <thead><tr><th></th><th>This week</th><th>${weeks.length > 1 ? weeks.length + '-week avg' : 'Avg'}</th></tr></thead>
+            <thead><tr><th></th><th>Week</th><th>${weeks.length > 1 ? weeks.length + '-wk avg' : 'Avg'}</th></tr></thead>
             <tbody>${rows.map(r => {
                 const m = r.key === 'free' ? thisWeek.free : (thisWeek.byGroup[r.key] || 0);
                 return `<tr class="${r.key === 'free' ? 'free' : ''}">
@@ -661,18 +828,19 @@ function renderTimeSummary() {
                     <td>${hrs(m)}</td><td>${hrs(avg(r.key))}</td></tr>`;
             }).join('')}</tbody>
         </table>
-        <div class="cal-time-note">Free time is time with nothing booked. Overlaps count once.</div>`;
+        <div class="cal-time-note">${calIsShared() ? 'Your entries only. ' : ''}Free time is time with nothing booked.</div>`;
 }
 
 // ----------------------------------------------------------------
-// Editor (small panel by the event; a sheet at the bottom on phones)
+// Editor (small panel by the entry; a sheet at the bottom on phones)
 // ----------------------------------------------------------------
 
 function calOpenEditor(id, date, isNew = false) {
     const ev = calFindEvent(id);
     if (!ev) return;
-    // Switching straight to another event: tidy up the one being edited
+    // Switching straight to another entry: tidy up the one being edited
     if (calEditing && calEditing.id !== id) calDropUntitled(calEditing);
+    if (typeof calCloseSleepEditor === 'function') calCloseSleepEditor();
     calEditing = { id, date, isNew };
     calSelected = { id, date };
     let ed = document.getElementById('calEditor');
@@ -683,45 +851,51 @@ function calOpenEditor(id, date, isNew = false) {
         document.body.appendChild(ed);
     }
     const rec = isRecurring(ev);
+    const can = calCanEdit(ev), mine = calIsMine(ev), shared = calIsShared();
+    const dis = can ? '' : 'disabled';
     const chips = [{ id: '', name: 'None', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')]
-        .map(g => `<button type="button" class="cal-chip ${(ev.group || '') === g.id ? 'on' : ''}" style="--c:${g.colour}" onclick="calSetGroup('${escapeHtml(g.id)}')">${escapeHtml(g.name)}</button>`).join('');
-    // A repeating event's editor changes the whole series, so it shows the
-    // series' own times. Dragging is how one week gets changed.
+        .map(g => `<button type="button" class="cal-chip ${(ev.group || '') === g.id ? 'on' : ''}" style="--c:${g.colour}" ${dis} onclick="calSetGroup('${escapeHtml(g.id)}')">${escapeHtml(g.name)}</button>`).join('');
+    const by = ev.createdBy ? `Added by ${escapeHtml(ev.createdBy.uid === calMe().uid ? 'you' : ev.createdBy.name)}${ev.createdAt ? ' · ' + calAgo(ev.createdAt) : ''}` : '';
+    const edited = ev.updatedAt && ev.updatedAt !== ev.createdAt
+        ? `Last edited by ${escapeHtml(ev.updatedBy?.uid === calMe().uid ? 'you' : (ev.updatedBy?.name || 'someone'))} · ${calAgo(ev.updatedAt)}` : '';
     ed.innerHTML = `
-        <input type="text" id="calEdTitle" placeholder="Title" value="${escapeHtml(ev.title)}" />
+        ${!can ? `<div class="cal-ed-locked">${LOCK_ICON} ${escapeHtml(ev.createdBy?.name || 'They')} needs to unlock this before you can change it</div>` : ''}
+        <input type="text" id="calEdTitle" placeholder="Title" value="${escapeHtml(ev.title)}" ${dis} />
         <div class="cal-chips">${chips}</div>
-        <input type="date" id="calEdDate" value="${escapeHtml(rec ? ev.date : date)}" ${rec ? 'disabled title="Drag it to move one week"' : ''} />
+        <input type="date" id="calEdDate" value="${escapeHtml(rec ? ev.date : date)}" ${rec || !can ? 'disabled' : ''} ${rec ? 'title="Drag it to move one week"' : ''} />
         <div class="cal-ed-row">
-            <input type="time" id="calEdStart" step="900" value="${escapeHtml(ev.startTime)}" />
+            <input type="time" id="calEdStart" step="900" value="${escapeHtml(ev.startTime)}" ${dis} />
             <span>to</span>
-            <input type="time" id="calEdEnd" step="900" value="${escapeHtml(ev.endTime === '24:00' ? '00:00' : ev.endTime)}" />
+            <input type="time" id="calEdEnd" step="900" value="${escapeHtml(ev.endTime === '24:00' ? '00:00' : ev.endTime)}" ${dis} />
         </div>
         <div class="cal-ed-next" id="calEdNext"></div>
         <div class="cal-ed-row cal-ed-travel">
             <span>Travel</span>
-            <input type="number" id="calEdTravelBefore" min="0" step="5" placeholder="before" value="${ev.travelBefore || ''}" title="Minutes before" />
-            <input type="number" id="calEdTravelAfter" min="0" step="5" placeholder="after" value="${ev.travelAfter || ''}" title="Minutes after" />
+            <input type="number" id="calEdTravelBefore" min="0" step="5" placeholder="before" value="${ev.travelBefore || ''}" title="Minutes before" ${dis} />
+            <input type="number" id="calEdTravelAfter" min="0" step="5" placeholder="after" value="${ev.travelAfter || ''}" title="Minutes after" ${dis} />
             <span>min</span>
         </div>
         <div class="cal-ed-row">
-            <select id="calEdRepeat">
+            <select id="calEdRepeat" ${dis}>
                 ${Object.keys(RECURRENCE_LABELS).map(k => `<option value="${k}" ${ev.recurrence === k ? 'selected' : ''}>${RECURRENCE_LABELS[k] || 'No repeat'}</option>`).join('')}
             </select>
-            <input type="date" id="calEdUntil" title="Repeat until (optional)" value="${escapeHtml(ev.recurrenceEnd || '')}" style="${rec ? '' : 'display:none;'}" />
+            <input type="date" id="calEdUntil" title="Repeat until (optional)" value="${escapeHtml(ev.recurrenceEnd || '')}" style="${rec ? '' : 'display:none;'}" ${dis} />
         </div>
-        <input type="text" id="calEdDetails" placeholder="Details (optional)" value="${escapeHtml(ev.details || '')}" />
-        ${rec ? '<div class="cal-ed-note">Changes here apply to every week</div>' : ''}
+        <input type="text" id="calEdDetails" placeholder="Details (optional)" value="${escapeHtml(ev.details || '')}" ${dis} />
+        ${rec && can ? '<div class="cal-ed-note">Changes here apply to every week</div>' : ''}
+        ${mine && shared ? `<label class="cal-ed-unlock"><input type="checkbox" ${ev.unlocked ? 'checked' : ''} onchange="calSetUnlocked('${escapeHtml(id)}', this.checked)" /> Let others change this</label>` : ''}
+        ${by || edited ? `<div class="cal-ed-meta">${by}${by && edited ? '<br>' : ''}${edited}</div>` : ''}
         <div class="cal-ed-actions">
             <button class="btn btn-outline btn-sm" onclick="calCopy('${escapeHtml(id)}')" title="Ctrl+C">Copy</button>
             <button class="btn btn-outline btn-sm" onclick="calCloseEditor();calDuplicate('${escapeHtml(id)}','${date}')" title="Same time next day">Duplicate</button>
-            ${rec ? `<button class="btn btn-outline btn-sm cal-del" onclick="calDeleteOccurrence('${escapeHtml(id)}','${date}')">Delete this week</button>` : ''}
-            <button class="btn btn-outline btn-sm cal-del" onclick="calDeleteOccurrence('${escapeHtml(id)}','${date}', true)">${rec ? 'Delete all' : 'Delete'}</button>
+            ${can && rec ? `<button class="btn btn-outline btn-sm cal-del" onclick="calDeleteOccurrence('${escapeHtml(id)}','${date}')">Delete this week</button>` : ''}
+            ${can ? `<button class="btn btn-outline btn-sm cal-del" onclick="calDeleteOccurrence('${escapeHtml(id)}','${date}', true)">${rec ? 'Delete all' : 'Delete'}</button>` : ''}
             <button class="btn btn-primary btn-sm" onclick="calCloseEditor()">Done</button>
         </div>`;
     ed.style.display = 'block';
     const fields = ['calEdTitle', 'calEdDate', 'calEdStart', 'calEdEnd', 'calEdTravelBefore', 'calEdTravelAfter', 'calEdRepeat', 'calEdUntil', 'calEdDetails'];
     calEditing.snapshot = isNew;
-    fields.forEach(f => {
+    if (can) fields.forEach(f => {
         const el = document.getElementById(f);
         el.addEventListener('focus', () => calSnapshotOnce());
         el.addEventListener(f === 'calEdTitle' || f === 'calEdDetails' ? 'input' : 'change', () => calApplyEditor());
@@ -732,8 +906,7 @@ function calOpenEditor(id, date, isNew = false) {
     calShowNextDayNote();
     calPositionEditor();
     const title = document.getElementById('calEdTitle');
-    title.focus();
-    if (!isNew) title.select();
+    if (can) { title.focus(); if (!isNew) title.select(); }
 }
 
 function calSnapshotOnce() {
@@ -744,19 +917,20 @@ function calShowNextDayNote() {
     const note = document.getElementById('calEdNext');
     if (!note || !calEditing) return;
     const ev = calFindEvent(calEditing.id);
+    if (!ev) return;
     const { s, e } = calSpan(ev);
     note.textContent = e > DAY_MIN ? `Ends next day · ${calDuration(e - s)}` : calDuration(e - s);
 }
 
-// Quick group pick from the chips
+// Quick category pick from the chips
 function calSetGroup(groupId) {
     if (!calEditing) return;
     const ev = calFindEvent(calEditing.id);
-    if (!ev) return;
+    if (!ev || !calGuard(ev)) return;
     calSnapshotOnce();
     ev.group = groupId;
+    calStamp(ev);
     document.querySelectorAll('#calEditor .cal-chip').forEach(c => c.classList.toggle('on', c.getAttribute('onclick') === `calSetGroup('${groupId}')`));
-    try { refreshUnsavedState(); } catch (e) {}
     renderCalendar();
     renderEventList();
     renderTimeSummary();
@@ -765,7 +939,7 @@ function calSetGroup(groupId) {
 function calApplyEditor() {
     if (!calEditing) return;
     const ev = calFindEvent(calEditing.id);
-    if (!ev) return;
+    if (!ev || !calCanEdit(ev)) return;
     const val = id => document.getElementById(id).value;
     ev.title = val('calEdTitle').trim();
     ev.details = val('calEdDetails').trim();
@@ -781,31 +955,31 @@ function calApplyEditor() {
     ev.recurrence = val('calEdRepeat');
     ev.recurrenceEnd = isRecurring(ev) ? (val('calEdUntil') || null) : null;
     if (!isRecurring(ev)) ev.skip = [];
+    calStamp(ev);
     document.getElementById('calEdUntil').style.display = isRecurring(ev) ? '' : 'none';
     calShowNextDayNote();
     if (wasRec !== isRecurring(ev)) { const k = calEditing; calOpenEditor(k.id, k.date, k.isNew); }
-    // Save quietly while typing; redraw the week but keep the editor
-    try { refreshUnsavedState(); } catch (e) {}
+    // Redraw the week but keep the editor open
     renderCalendar();
     renderEventList();
     renderTimeSummary();
 }
 
-// A new event left without a title isn't kept
+// A new entry left without a title isn't kept
 function calDropUntitled(editing) {
     const ev = calFindEvent(editing.id);
     if (editing.isNew && ev && !ev.title.trim()) {
-        appData.events = appData.events.filter(e => e.id !== ev.id);
+        calData().events = calData().events.filter(e => e.id !== ev.id);
         calUndoStack.pop();
         if (calSelected && calSelected.id === ev.id) calSelected = null;
-    } else if (ev && !ev.title.trim()) {
+    } else if (ev && !ev.title.trim() && calCanEdit(ev)) {
         ev.title = 'Untitled';
     }
 }
 
 // silent: just hide it (used after deletes, undo and week changes)
 function calCloseEditor(silent = false) {
-    const ed = document.getElementById('calEditor');
+    const ed = typeof document !== 'undefined' && document.getElementById ? document.getElementById('calEditor') : null;
     const editing = calEditing;
     calEditing = null;
     if (ed) ed.style.display = 'none';
@@ -821,7 +995,7 @@ function calPositionEditor() {
     ed.classList.remove('sheet');
     const block = document.querySelector(`.calendar-event[data-id="${CSS.escape(calEditing.id)}"][data-date="${calEditing.date}"]`);
     const r = block ? block.getBoundingClientRect() : { right: window.innerWidth / 2, left: window.innerWidth / 2, top: 120 };
-    const w = 300, h = ed.offsetHeight || 320;
+    const w = 300, h = ed.offsetHeight || 340;
     let left = r.right + 8;
     if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 8);
     const top = Math.min(Math.max(8, r.top), window.innerHeight - h - 8);
@@ -837,53 +1011,60 @@ let calInputReady = false;
 let calDrag = null;
 
 function calInitInput(grid) {
-    if (calInputReady) return;
+    if (calInputReady || !grid.addEventListener) return;
     calInputReady = true;
     grid.addEventListener('pointerdown', calPointerDown);
     grid.addEventListener('pointermove', e => {
         if (calDrag) return;
         const col = e.target.closest && e.target.closest('.calendar-day-col');
         if (col && e.pointerType === 'mouse') calTarget = { date: col.dataset.date, min: calMinuteAt(col, e.clientY, true), hover: true };
-        // Show the resize cursor near an event's real edges
+        // Show the resize cursor near an entry's real edges
         const block = e.target.closest && e.target.closest('.calendar-event:not(.overflow)');
-        if (block) block.style.cursor = calEdgeAt(block, e.clientY, false) ? 'ns-resize' : '';
+        if (block) block.style.cursor = block.classList.contains('locked') ? 'pointer' : calEdgeAt(block, e.clientY, false) ? 'ns-resize' : '';
     });
     grid.addEventListener('dblclick', e => {
-        if (e.target.closest('.calendar-event')) return;
+        if (e.target.closest('.calendar-event') || e.target.closest('.sleep-bar')) return;
         const col = e.target.closest('.calendar-day-col');
         if (!col) return;
         const start = calMinuteAt(col, e.clientY, true);
         const ev = calCreateEvent(col.dataset.date, start, start + 60);
         renderCalendar();
-        calOpenEditor(ev.id, col.dataset.date, true);
+        calOpenEditor(ev.id, ev.date, true);
     });
     document.addEventListener('keydown', calKeyDown);
     document.addEventListener('pointerdown', e => {
+        if (!e.target.closest('#calPalette') && !e.target.closest('.cal-swatch')) calClosePalette();
         if (!calEditing) return;
         if (e.target.closest('#calEditor') || e.target.closest('#calendarGrid')) return;
         calCloseEditor();
     });
-    window.addEventListener('resize', () => calPositionEditor());
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        calPositionEditor();
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => { if (document.getElementById('tab-calendar')?.classList.contains('active')) renderCalendar(); }, 150);
+    });
     // Stop the page scrolling while a touch drag is under way
     grid.addEventListener('touchmove', e => { if (calDrag && calDrag.active) e.preventDefault(); }, { passive: false });
 }
 
-// Which edge (if any) of an event the pointer is on. Only an event's real
-// start and end can be dragged, not the midnight cut of an overnight one.
+// Which edge (if any) of an entry the pointer is on. Only an entry's real
+// start and end can be dragged, not where it's cut off at 4am.
 function calEdgeAt(block, clientY, touch) {
     const r = block.getBoundingClientRect();
-    const zone = Math.min(touch ? 12 : 7, r.height / 3);
+    const zone = Math.min(touch ? 12 : 6, r.height / 3);
     if (block.dataset.realStart === '1' && clientY - r.top < zone) return 'top';
     if (block.dataset.realEnd === '1' && r.bottom - clientY < zone) return 'bottom';
     return '';
 }
 
-// Minute of the day at a screen Y position in a day column, snapped
+// Clock minutes (from midnight at the start of the column's date, so
+// after midnight is past 1440) at a screen Y position, snapped
 function calMinuteAt(col, clientY, floor = false) {
     const r = col.getBoundingClientRect();
-    const raw = CAL_DAY_START_MIN + (clientY - r.top) / CAL_PX_PER_MIN;
+    const raw = (clientY - r.top) / calPx;
     const snapped = floor ? Math.floor(raw / CAL_SNAP) * CAL_SNAP : calSnap(raw);
-    return Math.max(CAL_DAY_START_MIN, Math.min(CAL_DAY_END_MIN, snapped));
+    return Math.max(0, Math.min(DAY_MIN, snapped)) + CAL_DAY_OFFSET;
 }
 
 function calColumnAt(clientX) {
@@ -900,8 +1081,7 @@ function calColumnAt(clientX) {
     return best;
 }
 
-// Pointer position as minutes from the start of `baseDate` (so a spot on
-// the next day is past 1440)
+// Pointer position as clock minutes from the start of `baseDate`
 function calAbsMinute(e, baseDate) {
     const col = calColumnAt(e.clientX);
     return calDayDiff(baseDate, col.dataset.date) * DAY_MIN + calMinuteAt(col, e.clientY);
@@ -909,23 +1089,21 @@ function calAbsMinute(e, baseDate) {
 
 function calPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
-    if (e.target.closest('.sleep-label')) return;     // its own click opens the night
-    const handle = e.target.closest('.sleep-handle');
-    if (handle) {
-        calDrag = { mode: 'sleep-' + handle.dataset.edge, night: handle.dataset.night, x0: e.clientX, y0: e.clientY,
-            active: false, touch: e.pointerType !== 'mouse', pointerId: e.pointerId };
-        if (calDrag.touch) calDrag.timer = setTimeout(() => { if (calDrag) { calDrag.active = true; if (navigator.vibrate) navigator.vibrate(10); } }, 280);
-        document.addEventListener('pointermove', calPointerMove);
-        document.addEventListener('pointerup', calPointerUp);
-        document.addEventListener('pointercancel', calPointerCancel);
+    const touch = e.pointerType !== 'mouse';
+    // Sleep bars: drag up and down within their own day
+    const bar = e.target.closest('.sleep-bar');
+    if (bar) {
+        calDrag = { mode: 'sleep', kind: bar.dataset.kind, date: bar.dataset.date, col: bar.closest('.calendar-day-col'),
+            x0: e.clientX, y0: e.clientY, active: false, touch, pointerId: e.pointerId };
+        if (touch) calDrag.timer = setTimeout(() => { if (calDrag) { calDrag.active = true; if (navigator.vibrate) navigator.vibrate(10); } }, 280);
+        calListen();
         return;
     }
     const block = e.target.closest('.calendar-event');
     if (block && block.classList.contains('overflow')) return;
     const col = e.target.closest('.calendar-day-col');
     if (!block && !col) return;
-    const touch = e.pointerType !== 'mouse';
-    // Clicking anywhere else in the week finishes the event being edited
+    // Clicking anywhere else in the week finishes the entry being edited
     if (calEditing && !(block && block.dataset.id === calEditing.id && block.dataset.date === calEditing.date)) {
         const editing = calEditing;
         calEditing = null;
@@ -939,11 +1117,11 @@ function calPointerDown(e) {
     if (block) {
         const ev = calFindEvent(block.dataset.id);
         const { s, e: end } = calSpan(ev);
-        const edge = calEdgeAt(block, e.clientY, touch);
+        const locked = !calCanEdit(ev);
+        const edge = locked ? '' : calEdgeAt(block, e.clientY, touch);
         calDrag = {
             mode: edge ? 'resize-' + edge : 'move', block, id: block.dataset.id, date: block.dataset.date,
-            s, e: end, segStart: Number(block.dataset.start), segEnd: Number(block.dataset.end),
-            x0: e.clientX, y0: e.clientY, copy: e.altKey, active: false, touch, pointerId: e.pointerId
+            s, e: end, x0: e.clientX, y0: e.clientY, copy: e.altKey, locked, active: false, touch, pointerId: e.pointerId
         };
         calDrag.grab = calAbsMinute(e, calDrag.date);
     } else {
@@ -960,6 +1138,10 @@ function calPointerDown(e) {
             calDragStart();
         }, 280);
     }
+    calListen();
+}
+
+function calListen() {
     document.addEventListener('pointermove', calPointerMove);
     document.addEventListener('pointerup', calPointerUp);
     document.addEventListener('pointercancel', calPointerCancel);
@@ -967,7 +1149,7 @@ function calPointerDown(e) {
 
 function calDragStart() {
     const d = calDrag;
-    if (d.mode.startsWith('sleep')) return;
+    if (d.mode === 'sleep') return;
     if (d.mode === 'create') {
         d.ghost = document.createElement('div');
         d.ghost.className = 'calendar-event ghost';
@@ -977,37 +1159,39 @@ function calDragStart() {
         calDrawGhost();
         return;
     }
+    // Someone else's locked entry: only a copy (Alt) can be dragged
+    if (d.locked && !d.copy) { d.blocked = true; calGuard(calFindEvent(d.id)); return; }
     if (d.copy) {
         d.ghost = d.block.cloneNode(true);
         d.ghost.classList.add('ghost');
         d.block.parentNode.appendChild(d.ghost);
     } else {
         d.ghost = d.block;
-        // Hide its other pieces (travel, the other half of an overnight event)
+        // Hide its other pieces (travel, the other part of a long entry)
         document.querySelectorAll(`[data-id="${CSS.escape(d.id)}"][data-date="${d.date}"]`).forEach(n => { if (n !== d.block) n.style.visibility = 'hidden'; });
     }
     d.ghost.classList.add('dragging');
-    d.ghost.style.left = '2px';
-    d.ghost.style.width = 'calc(100% - 4px)';
+    d.ghost.style.left = '1px';
+    d.ghost.style.width = 'calc(100% - 2px)';
     d.newStart = d.s;
     d.newEnd = d.e;
 }
 
-// Draw the dragged piece in the column of its start (clipped at midnight)
+// Draw the dragged piece in the column its start falls in (cut at 4am)
 function calDrawGhost() {
     const d = calDrag;
-    const base = d.date;
-    const dayShift = Math.floor(d.newStart / DAY_MIN);
-    const colDate = calAddDays(base, dayShift);
+    const disp = d.newStart - CAL_DAY_OFFSET;
+    const dayShift = Math.floor(disp / DAY_MIN);
+    const colDate = calAddDays(d.date, dayShift);
     const col = document.querySelector(`#calendarGrid .calendar-day-col[data-date="${colDate}"]`);
     if (!col) { d.ghost.style.display = 'none'; return; }
     d.ghost.style.display = '';
     if (d.ghost.parentNode !== col) col.appendChild(d.ghost);
-    const top = d.newStart - dayShift * DAY_MIN;
-    const bottom = Math.min(DAY_MIN, d.newEnd - dayShift * DAY_MIN);
-    d.ghost.style.top = (top - CAL_DAY_START_MIN) * CAL_PX_PER_MIN + 'px';
-    d.ghost.style.height = Math.max(18, (bottom - top) * CAL_PX_PER_MIN) + 'px';
-    const label = `${calTimeLabel(d.newStart)} - ${calTimeLabel(d.newEnd)}${d.newEnd - dayShift * DAY_MIN > DAY_MIN ? ' (next day)' : ''}`;
+    const top = disp - dayShift * DAY_MIN;
+    const bottom = Math.min(DAY_MIN, d.newEnd - CAL_DAY_OFFSET - dayShift * DAY_MIN);
+    d.ghost.style.top = top * calPx + 'px';
+    d.ghost.style.height = Math.max(14, (bottom - top) * calPx) + 'px';
+    const label = `${calTimeLabel(d.newStart)} – ${calTimeLabel(d.newEnd)}`;
     const t = d.ghost.querySelector('.ev-time');
     if (t) t.textContent = label;
     else if (d.mode === 'create') d.ghost.innerHTML = `<span class="ev-time">${label}</span>`;
@@ -1024,15 +1208,16 @@ function calPointerMove(e) {
         calDragStart();
     }
     e.preventDefault();
-    if (d.mode.startsWith('sleep')) {
-        // Minutes from the start of that night's evening
-        const at = calAbsMinute(e, d.night);
-        const n = calSleepNight(d.night) || sleepMinutes(getSleep().bed || '22:00', getSleep().wake || '06:00');
-        let bed = n.bedMin, wake = n.wakeMin;
-        if (d.mode === 'sleep-bed') bed = Math.max(12 * 60, Math.min(at, wake - 60));
-        else wake = Math.max(bed + 60, Math.min(at, DAY_MIN + 18 * 60));
-        const t = m => minutesToTime(((m % DAY_MIN) + DAY_MIN) % DAY_MIN);
-        calSleepPreview = { night: d.night, bed: t(bed), wake: t(wake) };
+    if (d.blocked) return;
+    if (d.mode === 'sleep') {
+        // Stays in its own day: only the height matters
+        const col = document.querySelector(`#calendarGrid .calendar-day-col[data-date="${d.date}"]`) || d.col;
+        const at = calMinuteAt(col, e.clientY);
+        const cur = calSleepFor(d.date);
+        let wake = cur.wake, bed = cur.bed;
+        if (d.kind === 'wake') wake = Math.max(CAL_DAY_OFFSET, Math.min(at, bed - 30));
+        else bed = Math.min(DAY_MIN + CAL_DAY_OFFSET, Math.max(at, wake + 30));
+        calSleepPreview = { date: d.date, wake, bed };
         renderCalendar();
         return;
     }
@@ -1061,11 +1246,11 @@ function calPointerUp(e) {
     const d = calDrag;
     if (!d || e.pointerId !== d.pointerId) return;
     calEndDrag();
-    if (d.mode.startsWith('sleep')) {
+    if (d.mode === 'sleep') {
         const p = calSleepPreview;
         calSleepPreview = null;
-        if (d.active && p) setNightSleep(p.night, p.bed, p.wake);
-        else calOpenSleepEditor(d.night, e.clientX, e.clientY);
+        if (d.active && p) setSleepDay(p.date, p.wake, p.bed);
+        else { renderCalendar(); calOpenSleepEditor(d.date, d.kind, e.clientX, e.clientY); }
         return;
     }
     if (!d.active) {
@@ -1083,6 +1268,7 @@ function calPointerUp(e) {
         }
         return;
     }
+    if (d.blocked) { renderCalendar(); return; }
     if (d.mode === 'create') {
         const ev = calCreateEvent(d.date, d.newStart, d.newEnd);
         calSelected = { id: ev.id, date: ev.date };
@@ -1092,15 +1278,16 @@ function calPointerUp(e) {
     }
     if (!d.copy && d.newStart === d.s && d.newEnd === d.e) { renderCalendar(); return; }
     const newId = calMoveOccurrence(d.id, d.date, d.date, d.newStart, d.newEnd, d.copy || e.altKey);
+    if (!newId) { renderCalendar(); return; }
     const placed = calFindEvent(newId);
-    calSelected = { id: newId, date: placed && !isRecurring(placed) ? placed.date : calAddDays(d.date, Math.floor(d.newStart / DAY_MIN)) };
-    calTarget = { date: calSelected.date, min: ((d.newStart % DAY_MIN) + DAY_MIN) % DAY_MIN };
+    calSelected = { id: newId, date: placed ? placed.date : d.date };
+    calTarget = { date: calSelected.date, min: timeToMinutes(placed ? placed.startTime : '09:00') };
     updateUI();
 }
 
 function calPointerCancel() {
     const d = calDrag;
-    calSleepPreview = null;
+    if (typeof calSleepPreview !== 'undefined') calSleepPreview = null;
     calEndDrag();
     if (d && d.active) renderCalendar();
 }

@@ -16,7 +16,7 @@ const vm = require('vm');
 
 const JS_DIR = path.join(__dirname, '..', 'js');
 const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js',
-    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
+    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'shared-calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
 
 // Data as the app would store it (normalised), for seeding the fake database
 function normalizeForTest(app, raw) {
@@ -241,45 +241,45 @@ function calendarTests() {
 function calendarTimeTests() {
     const app = makeApp('2026-12-09T09:00:00+10:00');   // week Mon 7 - Sun 13 Dec
     const base = () => { const raw = sampleData(); raw.events = [
-        { id: 'sl', title: 'Sleep', date: '2026-12-07', startTime: '22:00', endTime: '06:00', recurrence: 'daily', group: 'sleep' },
+        { id: 'sl', title: 'Late shift', date: '2026-12-07', startTime: '22:00', endTime: '06:00', recurrence: 'daily', group: 'personal' },
         { id: 'wk', title: 'Avanale', date: '2026-12-08', startTime: '08:00', endTime: '16:00', recurrence: 'none', group: 'avanale', travelBefore: 30, travelAfter: 45 }
     ]; return raw; };
-    const pieces = date => app.run(`calDayPieces(parseLocalDate('${date}')).map(p => p.kind + ':' + p.ev.id + ':' + p.start + '-' + p.end)`);
+    // Minutes are from 4am in each day column
+    const pieces = date => app.run(`calDayPieces(parseLocalDate('${date}')).filter(p => p.kind !== 'sleep').map(p => p.kind + ':' + p.ev.id + ':' + p.start + '-' + p.end)`);
     test('Groups: defaults include each job, Personal, Travel and Sleep', () => {
         app.load(sampleData());
         eq(app.run('calGroups().map(g => g.name).join(", ")'), 'Avanale, Bayside Cinemas, Thiess, Personal, Travel, Sleep');
         app.run("deleteCalendarGroup('sleep')");
         ok(app.run("!!calGroup('sleep')"), 'built-in kept');
     });
-    test('Sleep past midnight shows on both days', () => {
+    test('Days run 4am to 4am: after midnight stays with the day it started', () => {
+        app.load(base());
+        ok(pieces('2026-12-07').includes('event:sl:1080-1440'), '10pm to 4am in Monday');
+        ok(pieces('2026-12-08').includes('event:sl:0-120'), '4am to 6am at the top of Tuesday');
+        ok(!pieces('2026-12-06').some(p => p.startsWith('event:sl')), 'nothing before it starts');
+    });
+    test('Travel shows before and after its entry', () => {
         app.load(base());
         const tue = pieces('2026-12-08');
-        ok(tue.includes('event:sl:0-360'), 'early hours from Monday night');
-        ok(tue.includes('event:sl:1320-1440'), 'Tuesday night');
-        ok(!pieces('2026-12-07').includes('event:sl:0-360'), pieces('2026-12-07').join(' ') + ' / ' + app.run("JSON.stringify(calFindEvent('sl'))"));
+        ok(tue.includes('event:wk:240-720') && tue.includes('travel:wk:210-240') && tue.includes('travel:wk:720-765'), tue.join(' '));
     });
-    test('Travel shows before and after its event', () => {
-        app.load(base());
-        const tue = pieces('2026-12-08');
-        ok(tue.includes('travel:wk:450-480') && tue.includes('travel:wk:960-1005'), tue.join(' '));
-    });
-    test('Time summary: hours per group, travel, and free time', () => {
-        app.load(base());
+    test('Time summary: hours per category, travel, sleep and free time', () => {
+        const raw = base(); raw.events = raw.events.filter(e => e.id === 'wk');
+        app.load(raw);
         const w = app.run("calWeekTime(getWeekStart(0))");
-        eq(w.byGroup.sleep, 7 * 8 * 60 - 6 * 60, 'Sun night spills out of the week, Mon morning has none');
         eq(w.byGroup.avanale, 8 * 60);
         eq(w.byGroup.travel, 75);
-        eq(w.free, 7 * 1440 - w.byGroup.sleep - 8 * 60 - 75);
+        eq(w.byGroup.sleep, 7 * 450, 'usual 10:30pm to 6am');
+        eq(w.free, 7 * 1440 - 7 * 450 - 8 * 60 - 75);
     });
-    test('Dragging the early-morning half moves the whole night', () => {
+    test('Dragging the after-midnight part moves the whole entry', () => {
         app.load(base());
-        // Tuesday 0:00-6:00 piece belongs to Monday night; move it 1h later
         const id = app.run("calMoveOccurrence('sl', '2026-12-07', '2026-12-07', 23*60, 31*60)");
         const e = app.run(`calFindEvent('${id}')`);
         eq([e.date, e.startTime, e.endTime].join(' '), '2026-12-07 23:00 07:00');
         ok(app.run("!eventOccursOn(calFindEvent('sl'), parseLocalDate('2026-12-07'))"), 'series skips that night');
     });
-    test('Moving past midnight rolls onto the next day', () => {
+    test('Moving past midnight rolls onto the next date', () => {
         app.load(base());
         app.run("calMoveOccurrence('wk', '2026-12-08', '2026-12-08', 25*60, 26*60)");
         const e = app.run("calFindEvent('wk')");
@@ -290,6 +290,18 @@ function calendarTimeTests() {
         app.load(raw);
         eq(app.run("calGroups().map(g => g.name).join(',')"), 'Uni,Travel,Sleep');
         eq(app.run("calFindEvent('wk').travelAfter"), 45);
+    });
+    test('Categories: rename, pick a colour, add and remove', () => {
+        app.load(base());
+        app.run("renameCalendarGroup('personal', 'Us')");
+        app.run("setCalendarGroupColour('personal', '#14b8a6')");
+        eq(app.run("calGroup('personal').name + ' ' + calGroup('personal').colour"), 'Us #14b8a6');
+        app.el('calNewGroup').value = 'Uni';
+        app.run('addCalendarGroup()');
+        ok(app.run("calGroups().some(g => g.name === 'Uni')"));
+        app.ctx.confirm = () => true;
+        app.run("deleteCalendarGroup('avanale')");
+        ok(app.run("!calGroup('avanale') && calFindEvent('wk').group === ''"), 'entries lose the colour');
     });
 }
 
@@ -422,46 +434,62 @@ function tabLayoutTests() {
 // ---------- sleep routine ----------
 function sleepTests() {
     const app = makeApp('2026-12-09T09:00:00+10:00');   // week Mon 7 - Sun 13 Dec
-    const withSleep = sl => { const raw = sampleData(); raw.events = []; raw.sleep = sl; return raw; };
-    const sleepPieces = d => app.run(`calDayPieces(parseLocalDate('${d}')).filter(p => p.kind === 'sleep').map(p => p.night + ':' + p.start + '-' + p.end)`);
-    test('Sleep: usual times show every night, across midnight', () => {
-        app.load(withSleep({ bed: '22:30', wake: '06:30' }));
-        const tue = sleepPieces('2026-12-08');
-        ok(tue.includes('2026-12-07:0-390') && tue.includes('2026-12-08:1350-1440'), tue.join(' '));
+    const noEvents = () => { const raw = sampleData(); raw.events = []; return raw; };
+    const sleepPieces = d => app.run(`calDayPieces(parseLocalDate('${d}')).filter(p => p.kind === 'sleep').map(p => p.part + ':' + p.start + '-' + p.end)`);
+    test('Sleep: every day has a get-up bar and a bed bar, usual times to start', () => {
+        app.load(noEvents());
+        const s = app.run("calSleepFor('2026-12-08')");
+        eq([s.wake, s.bed, s.custom].join(), '360,1350,false');
+        eq(app.run("calSleepLength('2026-12-08')"), 450, '10:30pm to 6am');
+        eq(sleepPieces('2026-12-08').join(' '), 'morning:0-120 night:1110-1440');
     });
-    test('Sleep: one night changed, the rest stay usual', () => {
-        app.load(withSleep({ bed: '22:30', wake: '06:30' }));
-        app.run("setNightSleep('2026-12-08', '00:30', '08:00')");
-        const n = app.run("calSleepNight('2026-12-08')");
-        eq([n.bedMin, n.wakeMin, n.custom].join(), '1470,1920,true');
-        eq(app.run("calSleepNight('2026-12-09').bed"), '22:30');
-        ok(sleepPieces('2026-12-09').includes('2026-12-08:30-480'), 'after-midnight bedtime lands the next day');
-        app.run("resetNightSleep('2026-12-08')");
-        ok(!app.run("calSleepNight('2026-12-08').custom"));
+    test('Sleep: moving one day\'s bars works out each night from where they sit', () => {
+        app.load(noEvents());
+        app.run("setSleepDay('2026-12-08', 390, 1410)");   // up 6:30, bed 11:30pm
+        eq(app.run("calSleepLength('2026-12-07')"), 1440 + 390 - 1350, 'Monday night ends at the later get-up');
+        eq(app.run("calSleepLength('2026-12-08')"), 1440 + 360 - 1410, 'Tuesday night starts at the later bedtime');
+        ok(app.run("calSleepFor('2026-12-08').custom && !calSleepFor('2026-12-09').custom"));
     });
-    test('Sleep: skip a night, make a night usual, undo', () => {
-        app.load(withSleep({ bed: '22:00', wake: '06:00' }));
-        app.run("skipNightSleep('2026-12-10')");
-        eq(app.run("calSleepNight('2026-12-10')"), null);
-        app.run("setNightSleep('2026-12-11', '23:00', '07:00'); useNightAsUsual('2026-12-11')");
-        eq(app.run("getSleep().bed + '-' + getSleep().wake"), '23:00-07:00');
-        app.run('calUndo()');
-        eq(app.run("getSleep().bed"), '22:00', 'undo restores');
+    test('Sleep: bars stay inside their own day', () => {
+        app.load(noEvents());
+        app.run("setSleepDay('2026-12-08', 100, 2000)");
+        const s = app.run("calSleepFor('2026-12-08')");
+        eq([s.wake, s.bed].join(), '240,1680', 'no earlier than 4am, no later than 4am next day');
+        app.run("setSleepDay('2026-12-08', 900, 910)");
+        const t = app.run("calSleepFor('2026-12-08')");
+        ok(t.bed - t.wake >= 30, 'bed stays after get-up');
+    });
+    test('Sleep: make a day usual, back to usual, undo', () => {
+        app.load(noEvents());
+        app.run("setSleepDay('2026-12-10', 420, 1380); makeSleepUsual('2026-12-10')");
+        eq(app.run("JSON.stringify(mySleep().usual)"), '{"wake":420,"bed":1380}');
+        app.run("setSleepDay('2026-12-11', 300, 1300); resetSleepDay('2026-12-11')");
+        ok(!app.run("calSleepFor('2026-12-11').custom"));
+        app.run('calUndo(); calUndo()');
+        eq(app.run("mySleep().usual.wake"), 420, 'undo steps back one change at a time');
+    });
+    test('Sleep: usual bedtime after midnight', () => {
+        app.load(noEvents());
+        app.run("setUsualSleep('bed', '00:30')");
+        eq(app.run('mySleep().usual.bed'), 1470);
     });
     test('Sleep: counted in the time summary', () => {
-        app.load(withSleep({ bed: '22:00', wake: '06:00' }));
-        const w = app.run('calWeekTime(getWeekStart(0))');
-        // Mon-Sun nights: Mon morning gets Sun night's 6h, Sun night 2h is in the week
-        eq(w.byGroup.sleep, 7 * 8 * 60);
+        app.load(noEvents());
+        eq(app.run('calWeekTime(getWeekStart(0)).byGroup.sleep'), 7 * 450);
     });
-    test('Sleep: old sleep events can be removed, keeping their times', () => {
-        const raw = withSleep(null);
+    test('Sleep: earlier "in bed by" settings carry across', () => {
+        const old = app.run("sleepFromOldSettings({ bed: '22:15', wake: '06:15', nights: { '2026-12-08': { bed: '00:30', wake: '08:00' } } })");
+        eq(JSON.stringify(old.usual), '{"wake":375,"bed":1335}');
+        eq(old.days['2026-12-08'].bed, 1470);
+        eq(old.days['2026-12-09'].wake, 480);
+    });
+    test('Sleep: old sleep entries can be removed', () => {
+        const raw = noEvents();
         raw.events = [{ id: 's', title: 'Sleep', date: '2026-12-01', startTime: '22:15', endTime: '06:15', recurrence: 'daily', group: 'sleep' }];
         app.load(raw);
-        ok(/sleep event/.test(app.els.calSleepCard.innerHTML));
+        ok(/sleep entr/.test(app.els.calSleepCard.innerHTML));
         app.run('removeOldSleepEvents()');
-        eq(app.run('appData.events.length'), 0);
-        eq(app.run("getSleep().bed + '-' + getSleep().wake"), '22:15-06:15');
+        eq(app.run('calData().events.length'), 0);
     });
 }
 
@@ -1661,9 +1689,107 @@ const sharingChecks = (async () => {
     nic.ctx.confirm = () => true;
     await nic.run("stopSharingWith('her@gmail.com')");
     test('Sharing: removing someone stops their access', () => ok(!backend.docs['nic-uid'].members.length && !backend.members['her@gmail.com']));
-    nic.run('stopSharedShopping()'); her.run('stopSharedShopping()');
+    nic.run('stopSharedShopping(); stopSharedCalendar()'); her.run('stopSharedShopping(); stopSharedCalendar()');
 })();
 module.exports.pending = Promise.all([module.exports.pending, sharingChecks]);
+
+const calendarSharingChecks = (async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const backend = fakeSharedBackend();
+    const nic = makeApp('2026-12-09T09:00:00+10:00');
+    const nicCloud = fakeCloud('nic-uid', 'Nic', backend);
+    nicCloud.user = { currentYear: 2026 };
+    const raw = sampleData();
+    raw.events = [{ id: 'gym', title: 'Gym', date: '2026-12-08', startTime: '17:00', endTime: '18:00', recurrence: 'none', group: 'personal' }];
+    raw.sleep = { bed: '23:00', wake: '06:30' };
+    nicCloud.years[2026] = { json: JSON.stringify(raw), rev: 1, closedOn: null };
+    nic.ctx.__cloud = nicCloud;
+    await nic.run("cloudStore = __cloud; signedInUser = { uid: 'nic-uid', email: 'nic@gmail.com', name: 'Nic Quirk' }; openStartYear()");
+    const shared = () => JSON.parse(backend.docs['nic-uid'].calJson);
+    test('Shared calendar: this year\'s entries move into the shared document', () => {
+        ok(shared().events.some(e => e.id === 'gym' && e.createdBy.uid === 'nic-uid'), 'moved and stamped as Nic\'s');
+        eq(nic.run('appData.events.length'), 0, 'no longer kept in the year');
+        ok(nic.run("!hasUnsavedChanges()"), 'not shown as an unsaved change');
+        eq(JSON.stringify(shared().sleep['nic-uid'].usual), '{"wake":390,"bed":1380}', 'old sleep settings carried across');
+    });
+    nic.els.shareEmail = { value: 'her@gmail.com' };
+    await nic.run('shareShoppingWith()');
+
+    const her = makeApp('2026-12-09T09:00:00+10:00');
+    const herCloud = fakeCloud('her-uid', 'her@gmail.com', backend);
+    her.ctx.__cloud = herCloud;
+    her.ctx.__share = await herCloud.getMembership('her@gmail.com');
+    await her.run("cloudStore = __cloud; signedInUser = { uid: 'her-uid', email: 'her@gmail.com', name: 'Sarah' }; enterMemberMode(__share)");
+    test('Shared calendar: she sees Nic\'s entries, locked', () => {
+        ok(her.run("calFindEvent('gym') && !calCanEdit(calFindEvent('gym'))"), 'visible and locked');
+        ok(/Gym/.test(her.els.calendarGrid.innerHTML) && /locked/.test(her.els.calendarGrid.innerHTML), 'drawn with a lock');
+    });
+    test('Locked: she can\'t move, delete or recolour it, but can copy it', () => {
+        eq(her.run("calMoveOccurrence('gym', '2026-12-08', '2026-12-08', 18*60, 19*60)"), null, 'move refused');
+        her.run("calDeleteOccurrence('gym', '2026-12-08', true)");
+        ok(her.run("!!calFindEvent('gym')"), 'delete refused');
+        const copy = her.run("calMoveOccurrence('gym', '2026-12-08', '2026-12-09', 17*60, 18*60, true)");
+        ok(her.run(`calFindEvent('${copy}').createdBy.uid === 'her-uid' && calCanEdit(calFindEvent('${copy}'))`), 'her copy is hers');
+    });
+    // She adds her own entry; it reaches Nic, locked for him
+    her.run("calCreateEvent('2026-12-10', 18*60, 20*60, 'Dinner at Mum\\'s'); updateUI()");
+    await wait(2500);
+    const dinner = () => nic.run("calData().events.find(e => e.title === \"Dinner at Mum's\")");
+    test('Live: her entry appears on Nic\'s screen with who added it', () => {
+        const d = dinner();
+        ok(d && d.createdBy.name === 'Sarah' && d.createdAt > 0, 'stamped');
+        ok(!nic.run(`calCanEdit(calFindEvent('${d.id}'))`), 'locked for Nic');
+    });
+    // She unlocks it; Nic moves it
+    her.run(`calSetUnlocked(calData().events.find(e => e.title === "Dinner at Mum's").id, true)`);
+    await wait(2500);
+    test('Unlocked: Nic can now change her entry, and it shows he edited it', () => {
+        const id = dinner().id;
+        ok(nic.run(`calCanEdit(calFindEvent('${id}'))`), 'editable');
+        nic.run(`calMoveOccurrence('${id}', '2026-12-10', '2026-12-10', 19*60, 21*60)`);
+        const d = nic.run(`calFindEvent('${id}')`);
+        ok(d.startTime === '19:00' && d.updatedBy.name === 'Nic Quirk' && d.createdBy.name === 'Sarah', 'edited by Nic, still hers');
+    });
+    nic.run('updateUI()');
+    await wait(2500);
+    test('Live: Nic\'s change reaches her screen', () => {
+        ok(her.run(`calData().events.find(e => e.title === "Dinner at Mum's").startTime === '19:00'`));
+    });
+    // Each person's sleep is their own
+    her.run("setSleepDay('2026-12-09', 420, 1320)");
+    await wait(2500);
+    test('Sleep: each person has their own bars', () => {
+        ok(nic.run("!calSleepFor('2026-12-09').custom"), 'Nic\'s day untouched');
+        ok(shared().sleep['her-uid'].days['2026-12-09'].wake === 420, 'hers saved');
+    });
+    // Both at once
+    nic.run("calCreateEvent('2026-12-11', 9*60, 10*60, 'Dentist'); updateUI()");
+    her.run("calCreateEvent('2026-12-11', 12*60, 13*60, 'Lunch'); updateUI()");
+    await wait(3000);
+    test('At the same time: both new entries are kept on both screens', () => {
+        for (const [who, app] of [['Nic', nic], ['Her', her]]) {
+            ok(app.run("calData().events.some(e => e.title === 'Dentist') && calData().events.some(e => e.title === 'Lunch')"), who);
+        }
+    });
+    test('Time summary counts only your own entries', () => {
+        const w = nic.run('calWeekTime(getWeekStart(0))');
+        ok(!w.byGroup[''] || w.byGroup[''] === 60, 'Nic: his Dentist hour only, not her Lunch or Dinner');
+    });
+    test('Shared view: Calendar tab shows for her, finances stay hidden', () => {
+        ok(her.run("memberMode && (appData.expenses || []).length === 0"));
+    });
+    test('Merge: sleep days from both people are kept', () => {
+        nic.ctx.__m = [
+            { events: [], groups: [], sleep: { a: { usual: { wake: 360, bed: 1350 }, days: {} } } },
+            { events: [], groups: [], sleep: { a: { usual: { wake: 360, bed: 1350 }, days: { d1: { wake: 400, bed: 1400 } } } } },
+            { events: [], groups: [], sleep: { a: { usual: { wake: 360, bed: 1350 }, days: {} }, b: { usual: { wake: 300, bed: 1300 }, days: { d2: { wake: 300, bed: 1300 } } } } }
+        ];
+        const m = JSON.parse(nic.run('JSON.stringify(mergeCalendar(...__m))'));
+        ok(m.sleep.a.days.d1 && m.sleep.b.days.d2);
+    });
+    nic.run('stopSharedShopping(); stopSharedCalendar()'); her.run('stopSharedShopping(); stopSharedCalendar()');
+})();
+module.exports.pending = Promise.all([module.exports.pending, calendarSharingChecks]);
 
 // Lists: dragging whole lists
 {
@@ -1865,11 +1991,23 @@ function fakeSharedBackend() { return { docs: {}, members: {}, watchers: [], wri
 function fakeCloud(uid = 'me', name = 'Nic', shared = fakeSharedBackend()) {
     const notify = owner => setTimeout(() => shared.watchers.filter(w => w.owner === owner).forEach(w => {
         const d = shared.docs[owner];
-        w.cb({ json: d.json, rev: d.rev, members: [...d.members] });
+        w.cb({ json: d.json, rev: d.rev, members: [...d.members], calJson: d.calJson || null, calRev: d.calRev || 0 });
     }), 0);
     const store = {
         uid, shared,
-        async getShared(owner) { const d = shared.docs[owner]; return d ? { json: d.json, rev: d.rev, members: [...d.members] } : null; },
+        async getShared(owner) { const d = shared.docs[owner]; return d ? { json: d.json, rev: d.rev, members: [...d.members], calJson: d.calJson || null, calRev: d.calRev || 0 } : null; },
+        async putSharedCalendar(owner, calJson, expectRev, force) {
+            if (store.offline) throw new Error('offline');
+            const d = shared.docs[owner];
+            if (!d) throw new Error('the shared document is missing');
+            if (owner !== uid && !d.members.includes(name.toLowerCase())) throw new Error('permission denied');
+            const rev = d.calRev || 0;
+            if (!force && rev !== expectRev) return { conflict: true, rev };
+            d.calJson = calJson; d.calRev = rev + 1;
+            shared.writes++;
+            notify(owner);
+            return { ok: true, rev: rev + 1 };
+        },
         async putShared(owner, json, expectRev, force, meta = {}) {
             if (store.offline) throw new Error('offline');
             const d = shared.docs[owner];
@@ -1877,7 +2015,7 @@ function fakeCloud(uid = 'me', name = 'Nic', shared = fakeSharedBackend()) {
             if (!force && rev !== expectRev) return { conflict: true, rev };
             if (!d && owner !== uid) throw new Error('permission denied');
             if (d && owner !== uid && !d.members.includes(name.toLowerCase())) throw new Error('permission denied');
-            shared.docs[owner] = { owner, ownerName: d ? d.ownerName : (meta.ownerName || name), members: d ? d.members : [], json, rev: rev + 1 };
+            shared.docs[owner] = { owner, ownerName: d ? d.ownerName : (meta.ownerName || name), members: d ? d.members : [], json, rev: rev + 1, calJson: d ? d.calJson : null, calRev: d ? d.calRev : 0 };
             shared.writes++;
             notify(owner);
             return { ok: true, rev: rev + 1 };

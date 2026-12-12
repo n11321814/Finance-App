@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['rate-tracker.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['rate-tracker.js'] = '20261212-102839';
 // ================================================================
 // RATE TRACKER - Home loan rates from banks' public Open Banking
 // (Consumer Data Right) product data, plus a refinance calculator.

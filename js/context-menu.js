@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261212-102839';
 // ================================================================
 // RIGHT-CLICK MENUS - quick actions on calendar events and empty slots,
 // weeks and shifts, expenses, partner payments and list items.
@@ -56,6 +56,9 @@ function contextItemsFor(target, e) {
     // A tab
     const tab = target.closest('.tabs .tab');
     if (tab) return tabMenu(tab.dataset.tab);
+    // Sleep bar
+    const bar = target.closest('#calendarGrid .sleep-bar');
+    if (bar) return sleepBarMenu(bar.dataset.date, bar.dataset.kind);
     // Calendar event
     const ev = target.closest('#calendarGrid .calendar-event:not(.overflow):not(.ghost)');
     if (ev) return calendarEventMenu(ev.dataset.id, ev.dataset.date);
@@ -84,10 +87,11 @@ function calendarEventMenu(id, date) {
     const ev = calFindEvent(id);
     if (!ev) return null;
     const rec = isRecurring(ev);
-    const groups = [{ id: '', name: 'No group', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')];
-    const setGroup = gid => () => { calPushUndo(); ev.group = gid; updateUI(); };
+    const can = calCanEdit(ev), mine = calIsMine(ev);
+    const groups = [{ id: '', name: 'No category', colour: '#00d9a3' }, ...calGroups().filter(g => g.id !== 'travel' && g.id !== 'sleep')];
+    const setGroup = gid => () => { if (!calGuard(ev)) return; calPushUndo(); ev.group = gid; calStamp(ev); updateUI(); };
     return [
-        { label: 'Edit', action: () => { calSelected = { id, date }; renderCalendar(); calOpenEditor(id, date); } },
+        { label: can ? 'Edit' : `Open (locked by ${ev.createdBy?.name || 'them'})`, action: () => { calSelected = { id, date }; renderCalendar(); calOpenEditor(id, date); } },
         { label: 'Copy', hint: 'Ctrl+C', action: () => { calSelected = { id, date }; calCopy(id); } },
         { label: 'Duplicate to next day', hint: 'Ctrl+D', action: () => calDuplicate(id, date) },
         rec ? null : { label: 'Copy to next week', action: () => {
@@ -96,10 +100,20 @@ function calendarEventMenu(id, date) {
             updateUI();
             setStatus('Copied to next week', 'success');
         } },
-        { swatches: groups.map(g => ({ colour: g.colour, title: g.name, on: (ev.group || '') === g.id, action: setGroup(g.id) })) },
-        'sep',
-        rec ? { label: 'Delete this week', danger: true, action: () => calDeleteOccurrence(id, date) } : null,
-        { label: rec ? 'Delete every week' : 'Delete', danger: true, action: () => calDeleteOccurrence(id, date, true) }
+        can ? { swatches: groups.map(g => ({ colour: g.colour, title: g.name, on: (ev.group || '') === g.id, action: setGroup(g.id) })) } : null,
+        mine && calIsShared() ? { label: ev.unlocked ? 'Lock (only you can change it)' : 'Let others change this', action: () => calSetUnlocked(id, !ev.unlocked) } : null,
+        can ? 'sep' : null,
+        can && rec ? { label: 'Delete this week', danger: true, action: () => calDeleteOccurrence(id, date) } : null,
+        can ? { label: rec ? 'Delete every week' : 'Delete', danger: true, action: () => calDeleteOccurrence(id, date, true) } : null
+    ];
+}
+
+function sleepBarMenu(date, kind) {
+    const sl = calSleepFor(date);
+    return [
+        { label: kind === 'bed' ? 'Set bedtime' : 'Set get-up time', action: () => calOpenSleepEditor(date, kind, lastCtxX, lastCtxY) },
+        sl.custom ? { label: 'Back to usual', action: () => resetSleepDay(date) } : null,
+        { label: 'Make this day usual', action: () => makeSleepUsual(date) }
     ];
 }
 
@@ -107,14 +121,14 @@ function calendarSlotMenu(date, min) {
     calTarget = { date, min };
     const label = `${parseLocalDate(date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })} ${calTimeLabel(min)}`;
     return [
-        { label: `New event at ${label}`, action: () => {
+        { label: `New entry at ${label}`, action: () => {
             const ev = calCreateEvent(date, min, min + 60);
-            calSelected = { id: ev.id, date };
+            calSelected = { id: ev.id, date: ev.date };
             renderCalendar();
-            calOpenEditor(ev.id, date, true);
+            calOpenEditor(ev.id, ev.date, true);
         } },
         calClipboard ? { label: `Paste "${calClipboard.title}" here`, hint: 'Ctrl+V', action: () => calPaste(date, min) } : null,
-        { label: 'Sleep for this night', action: () => calOpenSleepEditor(min < 12 * 60 ? calAddDays(date, -1) : date, lastCtxX, lastCtxY) },
+        { label: 'Sleep for this day', action: () => calOpenSleepEditor(date, 'wake', lastCtxX, lastCtxY) },
         'sep',
         { label: 'Copy this week to next', action: () => calCopyWeekToNext() },
         calUndoStack.length ? { label: 'Undo', hint: 'Ctrl+Z', action: () => calUndo() } : null

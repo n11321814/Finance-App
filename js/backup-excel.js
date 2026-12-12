@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261212-102839';
 // ================================================================
 // BACKUP (EXCEL) - the year on screen as a spreadsheet: readable
 // sheets, one per area, plus a hidden "Data" sheet holding everything
@@ -183,7 +183,7 @@ async function readBackupWorkbook(Excel, buffer) {
 async function downloadBackupExcel() {
     try {
         const Excel = await loadExcelJS();
-        const wb = buildFinanceWorkbook(Excel, appData);
+        const wb = buildFinanceWorkbook(Excel, { ...appData, events: calData().events });
         saveWorkbook(await wb.xlsx.writeBuffer(), getDefaultFileName().replace(/\.json$/i, '.xlsx'));
         setStatus('Backup downloaded', '');
     } catch (e) {

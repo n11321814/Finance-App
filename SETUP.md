@@ -37,7 +37,7 @@ From then on the app saves to your account automatically. **Backup** downloads t
 
 ## Sharing Shopping with someone
 
-Shopping is stored separately from your finances so you can share it. People you add sign in with their own Google account and see only the Shopping tab. The database rules stop them reading your finances, not just the screen.
+Shopping and the Calendar are stored separately from your finances so you can share them. People you add sign in with their own Google account and see only the Shopping and Calendar tabs. The database rules stop them reading your finances, not just the screen. On the calendar, each person's entries are locked to everyone else until the person who made them ticks "Let others change this".
 
 1. If you published the rules before November 2026, publish them again: open **Firestore > Rules**, replace everything with the contents of `firestore.rules`, and click **Publish**.
 2. In the app open the **Shopping** tab, scroll to **Sharing**, enter their Gmail address and press **Share**.

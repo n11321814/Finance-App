@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['summary.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['summary.js'] = '20261212-102839';
 // ================================================================
 // END-OF-YEAR SUMMARY - one printable page for tax time: income by
 // job, deductions, share sales, estimated tax, spending and net worth.

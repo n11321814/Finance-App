@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261211-233852';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261212-102839';
 // ================================================================
 // DATA MODEL
 // ================================================================
@@ -641,23 +641,11 @@ function normalizeAppData(rawData) {
 
     Object.keys(normalized.budgets || {}).forEach(cat => { normalized.budgets[cat] = toNumber(normalized.budgets[cat]); });
 
-    normalized.events = (normalized.events || []).map(e => ({
-        id: e.id || genId(),
-        title: e.title || 'Untitled',
-        date: e.date || toLocalISODate(),
-        startTime: e.startTime || '09:00',
-        endTime: e.endTime || '10:00',
-        details: e.details || '',
-        recurrence: e.recurrence || 'none',
-        recurrenceEnd: e.recurrenceEnd || null,
-        skip: Array.isArray(e.skip) ? e.skip.filter(d => typeof d === 'string') : [],
-        group: typeof e.group === 'string' ? e.group : '',
-        travelBefore: Math.max(0, Math.round(toNumber(e.travelBefore))),
-        travelAfter: Math.max(0, Math.round(toNumber(e.travelAfter)))
-    }));
+    normalized.events = (normalized.events || []).map(normalizeCalendarEvent);
     normalized.calendarGroups = normalizeCalendarGroups(normalized.calendarGroups);
     if (normalized.tabLayout) normalized.tabLayout = normalizeTabLayout(normalized.tabLayout);
-    normalized.sleep = normalizeSleep(normalized.sleep);
+    // Older 'in bed by / wake up' settings stay as they are until moved to the shared calendar
+    if (normalized.calSleep) normalized.calSleep = normalizeSleepState(normalized.calSleep);
 
     normalized.lists = (normalized.lists || []).map(l => ({
         id: l.id || genId(),
