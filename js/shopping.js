@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shopping.js'] = '20261212-211235';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shopping.js'] = '20261214-222401';
 // ================================================================
 // SHOPPING - fresh regulars, stockpile, meal planner (prep meals and
 // fresh dinners) and the shopping list (split by store, aisle order).

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['income.js'] = '20261212-211235';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['income.js'] = '20261214-222401';
 // ================================================================
 // INCOME - Hours, rates, shifts, public holiday support
 // ================================================================
@@ -470,7 +470,7 @@ function toggleWeekExpanded(weekIdx) {
 
 // Type hours and press Enter. At the cinema, "6p" (or ticking PH) logs a
 // public holiday shift. The box stays ready for the next shift.
-function addShiftToWeek(weekIdx, job) {
+function addShiftToWeek(weekIdx, job, refocus = true) {
     const input = document.getElementById('shiftInput_' + weekIdx + '_' + job);
     const phCheck = document.getElementById('shiftPH_' + weekIdx + '_' + job);
     if (!input) return;
@@ -481,6 +481,7 @@ function addShiftToWeek(weekIdx, job) {
         setTimeout(() => input.classList.remove('bad'), 1200);
         return;
     }
+    input.value = '';   // so it can't be added twice
     const week = appData.income[weekIdx];
     if (!week.shifts) week.shifts = [];
     const isPH = jobHasPh(job) && ((phCheck && phCheck.checked) || /p/.test(raw));
@@ -488,11 +489,26 @@ function addShiftToWeek(weekIdx, job) {
     openWeeks.add(week.date);
     updateUI();
     const again = document.getElementById('shiftInput_' + weekIdx + '_' + job);
-    if (again && again.focus) again.focus();
+    if (refocus && again && again.focus) again.focus();
 }
 
 function shiftInputKey(e, weekIdx, job) {
     if (e.key === 'Enter') { e.preventDefault(); addShiftToWeek(weekIdx, job); }
+}
+
+// Phone number pads have no Enter, so leaving the box (Next, Done or
+// tapping elsewhere) adds what was typed too. Waits until focus has
+// moved, then puts it back there after the page redraws.
+function shiftInputLeave(input, weekIdx, job) {
+    if (!String(input.value).trim()) return;
+    setTimeout(() => {
+        if (!input.isConnected || !String(input.value).trim()) return;   // Enter got it
+        const to = document.activeElement;
+        const id = to && to !== document.body ? to.id : '';
+        addShiftToWeek(weekIdx, job, false);
+        const el = id && document.getElementById(id);
+        if (el && el !== document.activeElement && el.focus) el.focus();
+    }, 0);
 }
 
 function updateWeekShift(weekIdx, shiftId, newHours) {
@@ -528,7 +544,7 @@ function shiftChipHtml(s, weekIdx, job) {
     const ph = jobHasPh(job.id);
     return `
         <span class="shift-chip ${s.ph ? 'ph' : ''}" data-week="${weekIdx}" data-shift="${escapeHtml(s.id)}">
-            <input type="number" step="0.25" min="0" value="${s.hours}" aria-label="${job.name} hours"
+            <input type="number" step="0.25" min="0" value="${s.hours}" aria-label="${job.name} hours" id="shiftHours_${escapeHtml(s.id)}"
                    onchange="updateWeekShift(${weekIdx}, '${s.id}', this.value)" onkeydown="if(event.key==='Enter')this.blur()" />
             ${ph ? `<button class="shift-ph ${s.ph ? 'on' : ''}" onclick="toggleShiftPH(${weekIdx}, '${s.id}')" title="Public holiday rate">PH</button>` : ''}
             <button class="shift-x" onclick="deleteWeekShift(${weekIdx}, '${s.id}')" title="Remove">✕</button>
@@ -580,8 +596,8 @@ function renderIncome() {
                 <div class="shift-row-name">${job.name}</div>
                 <div class="shift-row-chips">
                     ${js.map(sh => shiftChipHtml(sh, idx, job)).join('')}
-                    <input class="shift-add" type="text" inputmode="decimal" id="shiftInput_${idx}_${job.id}" placeholder="+ hrs"
-                           onkeydown="shiftInputKey(event, ${idx}, ${job.id})" title="Type hours and press Enter${jobHasPh(job.id) ? '. Add p for a public holiday, e.g. 6p' : ''}" />
+                    <input class="shift-add" type="text" inputmode="decimal" enterkeyhint="enter" id="shiftInput_${idx}_${job.id}" placeholder="+ hrs"
+                           onkeydown="shiftInputKey(event, ${idx}, ${job.id})" onchange="shiftInputLeave(this, ${idx}, ${job.id})" title="Type hours and press Enter${jobHasPh(job.id) ? '. Add p for a public holiday, e.g. 6p' : ''}" />
                 </div>
                 <div class="shift-row-total">${hours ? `${+hours.toFixed(2)}h · <span class="private">$${Math.round(pay).toLocaleString('en-AU')}</span>` : ''}</div>
             </div>`;

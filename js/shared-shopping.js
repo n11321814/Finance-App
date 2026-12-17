@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261212-211235';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-shopping.js'] = '20261214-222401';
 // ================================================================
 // SHARED SHOPPING - the Shopping tab lives in its own document that
 // you own and can share with other Google accounts:

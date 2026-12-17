@@ -317,6 +317,14 @@ function weekEntryTests() {
         app.run(`shiftInputKey({ key: 'Enter', preventDefault() {} }, ${idx}, 1)`);
         ok(app.run(`appData.income[${idx}].shifts.some(s => s.job === 1 && s.hours === 7.5 && !s.ph)`));
     });
+    test('Hours: Enter then leaving the box adds it once', () => {
+        app.load(sampleData());
+        const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");
+        app.el(`shiftInput_${idx}_1`).value = '5.25';
+        app.run(`shiftInputKey({ key: 'Enter', preventDefault() {} }, ${idx}, 1)`);
+        app.run(`shiftInputLeave(document.getElementById('shiftInput_${idx}_1'), ${idx}, 1)`);
+        eq(app.run(`appData.income[${idx}].shifts.filter(s => s.hours === 5.25).length`), 1);
+    });
     test('Hours: "6p" logs a public holiday shift at the cinema only', () => {
         app.load(sampleData());
         const idx = app.run("appData.income.findIndex(w => w.date === '2026-10-22')");

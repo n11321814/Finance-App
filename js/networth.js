@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['networth.js'] = '20261212-211235';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['networth.js'] = '20261214-222401';
 // ================================================================
 // NET WORTH - Assets, liabilities
 // ================================================================

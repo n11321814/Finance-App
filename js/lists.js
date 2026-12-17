@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['lists.js'] = '20261212-211235';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['lists.js'] = '20261214-222401';
 // ================================================================
 // LISTS - To-do lists
 // ================================================================
