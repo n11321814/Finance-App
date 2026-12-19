@@ -119,7 +119,7 @@ async function main() {
         body: JSON.stringify({ email: 'bot@example.com', password: 'test-password-123', returnSecureToken: true })
     })).json();
     const botUid = su.localId;
-    await setConfig({ enabled: true, botUid, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills'] });
+    await setConfig({ enabled: true, botUid, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills'], calCategories: ['Personal', 'Bayside Cinemas'] });
     await fetch(`${DOCS}/users/owner1/years/2026-27`, { method: 'PATCH', headers: ADMIN, body: JSON.stringify({ fields: { json: { stringValue: '{"secret":true}' }, rev: { integerValue: '1' } } }) });
 
     let running = false;
@@ -179,7 +179,7 @@ async function main() {
         assert.equal(init.status, 200);
         const list = await mcp(T, 'tools/list', {}, 2);
         const names = list.body.result.tools.map(t => t.name).sort();
-        assert.deepEqual(names, ['add_expense', 'add_home_loan_rate_change', 'add_shift', 'list_expense_categories', 'list_jobs']);
+        assert.deepEqual(names, ['add_calendar_entry', 'add_expense', 'add_home_loan_rate_change', 'add_shift', 'change_shift', 'list_calendar_categories', 'list_expense_categories', 'list_jobs', 'set_sleep']);
         console.log('ok  tools:', names.join(', '));
 
         const jobs = await mcp(T, 'tools/call', { name: 'list_jobs', arguments: {} }, 3);
@@ -200,10 +200,22 @@ async function main() {
         assert.match(toolText(e3), /long numbers/);
         const r1 = await mcp(T, 'tools/call', { name: 'add_home_loan_rate_change', arguments: { date: shift.date, rate: 5.79, lender: 'Macquarie' } }, 9);
         assert.match(toolText(r1), /Queued/);
+        const t1 = await mcp(T, 'tools/call', { name: 'add_shift', arguments: { ...shift, hours: 7, start: '17:30', end: '00:30' } }, 20);
+        assert.match(toolText(t1), /Queued/, toolText(t1));
+        const c1 = await mcp(T, 'tools/call', { name: 'change_shift', arguments: { job: 'Cinema', date: shift.date, removed: true } }, 21);
+        assert.match(toolText(c1), /Queued/, toolText(c1));
+        const ev1 = await mcp(T, 'tools/call', { name: 'add_calendar_entry', arguments: { title: 'Dentist', date: shift.date, start: '09:00', end: '10:00', category: 'Personal' } }, 22);
+        assert.match(toolText(ev1), /Queued/, toolText(ev1));
+        const sl1 = await mcp(T, 'tools/call', { name: 'set_sleep', arguments: { date: shift.date, wake: '06:15', bed: '00:15' } }, 23);
+        assert.match(toolText(sl1), /Queued/, toolText(sl1));
+        const sl2 = await mcp(T, 'tools/call', { name: 'set_sleep', arguments: { date: shift.date, wake: '6am' } }, 24);
+        assert.match(toolText(sl2), /HH:MM/);
+        const cats = await mcp(T, 'tools/call', { name: 'list_calendar_categories', arguments: {} }, 25);
+        assert.equal(toolText(cats), 'Personal\nBayside Cinemas');
         const pend = await adminList('connector/owner1/pending');
-        assert.equal(pend.length, 3, 'three entries waiting');
+        assert.equal(pend.length, 7, 'seven entries waiting');
         const logs = await adminList('connector/owner1/log');
-        assert.equal(logs.length, 7, 'every request logged');
+        assert.equal(logs.length, 13, 'every request logged');
         assert.ok(!JSON.stringify(logs).includes('12345678'), 'no account number in the log');
         console.log('ok  add, duplicate, rejected, all logged');
 
@@ -215,7 +227,7 @@ async function main() {
         await setConfig({ enabled: false });
         const off = await mcp(T, 'tools/call', { name: 'add_shift', arguments: { ...shift, hours: 3 } }, 10);
         assert.match(toolText(off), /switched off/);
-        assert.equal((await adminList('connector/owner1/pending')).length, 3);
+        assert.equal((await adminList('connector/owner1/pending')).length, 7);
         await setConfig({ enabled: true });
         console.log('ok  switch off works immediately');
 

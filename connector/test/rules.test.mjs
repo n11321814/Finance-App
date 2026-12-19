@@ -22,7 +22,7 @@ before(async () => {
 });
 after(async () => { await env.cleanup(); });
 
-const CONFIG = { enabled: true, botUid: BOT, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills', 'Car'] };
+const CONFIG = { enabled: true, botUid: BOT, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills', 'Car'], calCategories: ['Personal', 'Bayside Cinemas'] };
 beforeEach(async () => {
     await env.clearFirestore();
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -257,4 +257,38 @@ test('existing sharing still works for the partner', async () => {
     await assertSucceeds(getDoc(doc(partner, 'shared', OWNER)));
     await assertFails(getDoc(doc(partner, 'users', OWNER, 'years', '2026-27')));
     await assertFails(getDoc(doc(partner, 'connector', OWNER)));
+});
+
+test('calendar, shift change and sleep entries: valid ones in, bad ones out', async () => {
+    const base = (fp, d) => ({ status: 'pending', at: serverTimestamp(), fp, source: 'Email', date: '2026-12-20', ...d });
+    const good = [
+        base('1'.repeat(40), { type: 'shift', job: 'Cinema', hours: 7, ph: false, start: '17:30', end: '00:30' }),
+        base('2'.repeat(40), { type: 'shift_change', job: 'Cinema', removed: true }),
+        base('3'.repeat(40), { type: 'shift_change', job: 'Cinema', removed: false, start: '18:00', end: '23:00', hours: 4.5 }),
+        base('4'.repeat(40), { type: 'event', title: 'Dentist', start: '09:00', end: '10:00', category: 'Personal' }),
+        base('5'.repeat(40), { type: 'event', title: 'Car service', start: '08:00', end: '09:00', category: '' }),
+        base('6'.repeat(40), { type: 'sleep', wake: '06:15', bed: '23:00' }),
+        base('7'.repeat(40), { type: 'sleep', bed: '00:30' })
+    ];
+    for (const entry of good) await assertSucceeds(request(bot(), { entry, fp: entry.fp }), JSON.stringify(entry));
+    const bad = [
+        base('8'.repeat(40), { type: 'shift', job: 'Cinema', hours: 7, ph: false, start: '17:30' }),           // start without end
+        base('8'.repeat(40), { type: 'shift', job: 'Cinema', hours: 7, ph: false, start: '5pm', end: '11pm' }),
+        base('8'.repeat(40), { type: 'shift_change', job: 'Bunnings', removed: true }),
+        base('8'.repeat(40), { type: 'shift_change', job: 'Cinema', removed: 'yes' }),
+        base('8'.repeat(40), { type: 'event', title: 'Dentist', start: '09:00', end: '10:00', category: 'Holidays' }),
+        base('8'.repeat(40), { type: 'event', title: '', start: '09:00', end: '10:00', category: '' }),
+        base('8'.repeat(40), { type: 'event', title: 'Ref 12345678', start: '09:00', end: '10:00', category: '' }),
+        base('8'.repeat(40), { type: 'event', title: 'Dentist', start: '09:00', end: '10:00', category: '', partnerOnly: true }),
+        base('8'.repeat(40), { type: 'sleep' }),                                                              // nothing to set
+        base('8'.repeat(40), { type: 'sleep', bed: '25:00' }),
+        base('8'.repeat(40), { type: 'sleep', bed: '23:00', partner: true })
+    ];
+    for (const entry of bad) await assertFails(request(bot(), { entry, fp: entry.fp }), JSON.stringify(entry));
+});
+
+test('the connector still can\'t touch the shared calendar itself', async () => {
+    const db = bot();
+    await assertFails(getDoc(doc(db, 'shared', OWNER)));
+    await assertFails(updateDoc(doc(db, 'shared', OWNER), { calJson: '{}', calRev: 2 }));
 });

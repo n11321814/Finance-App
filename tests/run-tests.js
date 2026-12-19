@@ -2351,7 +2351,7 @@ const claudeChecks = (async () => {
     test('...and written a moment later', () => {
         const w = app.ctx.__cc.writes[app.ctx.__cc.writes.length - 1];
         ok(w && w.categories.includes('Pets') && w.jobs.join() === 'Avanale,Cinema,Thiess', JSON.stringify(w));
-        eq(Object.keys(w).sort().join(), 'categories,jobs', 'nothing else sent');
+        eq(Object.keys(w).sort().join(), 'calCategories,categories,jobs', 'names only');
     });
 
     test('The data file keeps the new bits tidy', () => {
@@ -2361,6 +2361,62 @@ const claudeChecks = (async () => {
         eq(JSON.stringify(n.claudeImported), '["a"]');
     });
 
+    // ---- calendar, shift changes and sleep ----
+    const P2 = [
+        { id: 'c1', type: 'shift', date: '2026-12-20', job: 'Cinema', hours: 6.5, ph: false, start: '17:30', end: '00:30', at: 10, status: 'pending' },
+        { id: 'c2', type: 'shift_change', date: '2026-12-20', job: 'Cinema', removed: false, start: '18:00', end: '00:30', at: 11, status: 'pending' },
+        { id: 'c3', type: 'shift_change', date: '2026-12-20', job: 'Cinema', removed: true, at: 12, status: 'pending' },
+        { id: 'c4', type: 'event', date: '2026-12-22', title: 'Dentist', start: '09:00', end: '10:00', category: 'Personal', at: 13, status: 'pending' },
+        { id: 'c5', type: 'sleep', date: '2026-12-21', wake: '06:15', bed: '00:15', at: 14, status: 'pending' },
+        { id: 'c6', type: 'shift_change', date: '2026-12-23', job: 'Cinema', removed: true, at: 15, status: 'pending' }
+    ];
+    app.ctx.__p2 = P2;
+    app.run('__cc.h.onPending(__p2); renderClaudeTab()');
+    test('New kinds of entry are listed clearly', () => {
+        const h = app.els.claudePending.innerHTML;
+        ok(/5:30pm to 12:30am/.test(h), 'shift times');
+        ok(/Shift changed/.test(h) && /Shift removed/.test(h) && /Dentist/.test(h) && /up 6:15am · bed 12:15am/.test(h), h.slice(0, 400));
+    });
+    test('A change with nothing from Claude to change is blocked', () => {
+        ok(/No shift from Claude/.test(JSON.parse(app.run('JSON.stringify(pendingIssues(__p2[5]))')).blocking[0] || ''));
+    });
+    await app.run(`decidePending('c1', true)`);
+    test('Approving a timed shift adds the hours and a calendar entry', () => {
+        const ev = JSON.parse(app.run(`JSON.stringify(calData().events.find(e => e.claudeKey === 'shift|Cinema|2026-12-20'))`));
+        ok(ev && ev.date === '2026-12-20' && ev.startTime === '17:30' && ev.endTime === '00:30' && ev.group === 'cinema', JSON.stringify(ev));
+        ok(app.run(`!!ccClaudeIncomeShift('Cinema', '2026-12-20')`), 'hours added');
+        eq(app.run(`ccClaudeIncomeShift('Cinema', '2026-12-20').shift.hours`), 6.5);
+    });
+    await app.run(`decidePending('c2', true)`);
+    test('Approving a change moves the calendar entry and adjusts the hours', () => {
+        const ev = JSON.parse(app.run(`JSON.stringify(calData().events.find(e => e.claudeKey === 'shift|Cinema|2026-12-20'))`));
+        eq(ev.startTime, '18:00');
+        eq(app.run(`ccClaudeIncomeShift('Cinema', '2026-12-20').shift.hours`), 6, 'half an hour shorter');
+    });
+    await app.run(`decidePending('c3', true)`);
+    test('Approving a removal takes it off the calendar and the hours', () => {
+        ok(app.run(`!calData().events.some(e => e.claudeKey === 'shift|Cinema|2026-12-20')`), 'calendar');
+        ok(app.run(`!ccClaudeIncomeShift('Cinema', '2026-12-20')`), 'hours');
+    });
+    await app.run(`decidePending('c4', true)`);
+    test('Approving a calendar entry adds it in its category', () => {
+        const ev = JSON.parse(app.run(`JSON.stringify(calData().events.find(e => e.title === 'Dentist'))`));
+        ok(ev && ev.date === '2026-12-22' && ev.startTime === '09:00' && ev.group === 'personal', JSON.stringify(ev));
+    });
+    await app.run(`decidePending('c5', true)`);
+    test('Approving sleep sets that day (bedtime after midnight)', () => {
+        const s = JSON.parse(app.run(`JSON.stringify(calSleepFor('2026-12-21', calRealMe().uid))`));
+        eq(s.wake, 375); eq(s.bed, 1455);
+    });
+    test('Calendar category names are sent, without Sleep', () => {
+        const n = JSON.parse(app.run('JSON.stringify(connectorNames())'));
+        ok(n.calCategories.includes('Bayside Cinemas') && !n.calCategories.includes('Sleep'), JSON.stringify(n.calCategories));
+    });
+
+    app.run(`connector.config = undefined; connector.error = 'permission-denied'; renderClaudeTab()`);
+    test('If Firebase refuses the settings, the tab says to publish the rules', () => {
+        ok(/Publish the latest <b>firestore.rules<\/b>/.test(app.els.claudeSetup.innerHTML), app.els.claudeSetup.innerHTML);
+    });
     app.run('stopConnector(); renderClaudeTab()');
     test('Stopping clears the tab', () => ok(app.ctx.__cc.stopped && app.els.claudeBadge.textContent === ''));
     const member = makeApp('2026-12-19T09:00:00+10:00');

@@ -28,7 +28,9 @@ function page(title, body, status = 200, headers = new Headers()) {
     headers.set('Content-Type', 'text/html; charset=utf-8');
     headers.set('Cache-Control', 'no-store');
     headers.set('X-Frame-Options', 'DENY');
-    headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+    // form-action also covers where the form's reply redirects to: Google's
+    // sign-in on Continue, or back to Claude on Cancel
+    headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com https://claude.ai https://claude.com; frame-ancestors 'none'");
     return new Response(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escape(title)}</title><style>
 body{font:16px/1.5 system-ui,sans-serif;max-width:440px;margin:60px auto;padding:0 20px;color:#1f2937}

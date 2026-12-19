@@ -6,7 +6,8 @@
     "deploy": "wrangler deploy",
     "test": "node --test test/unit.test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-finance \"node --test --test-concurrency=1 test/rules.test.mjs\"",
-    "test:local": "firebase emulators:exec --only firestore,auth --project demo-finance \"node test/local.mjs\""
+    "test:local": "firebase emulators:exec --only firestore,auth --project demo-finance \"node test/local.mjs\"",
+    "deploy:direct": "node deploy.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.5.0",
@@ -15,7 +16,7 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",
-    "firebase": "13.5.1",
+    "firebase": "12.19.0",
     "firebase-tools": "16.0.1",
     "wrangler": "4.176.0"
   }

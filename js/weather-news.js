@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['weather-news.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['weather-news.js'] = '20261219-222456';
 // ================================================================
 // WEATHER & NEWS - Weather from Open-Meteo, news as links
 // ================================================================

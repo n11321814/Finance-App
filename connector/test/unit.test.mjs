@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    checkShift, checkExpense, checkRateChange, checkDate, cleanText, fingerprint,
+    checkShift, checkExpense, checkRateChange, checkShiftChange, checkEvent, checkSleep, checkDate, cleanText, fingerprint,
     logData, logText, utcDayId, brisbaneToday
 } from '../src/entries.js';
 import { ipAllowed } from '../src/net.js';
@@ -10,7 +10,7 @@ import { isAllowed } from '../src/google.js';
 import { runTool } from '../src/tools.js';
 import { FirestoreError } from '../src/firestore.js';
 
-const CONFIG = { enabled: true, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills'] };
+const CONFIG = { enabled: true, jobs: ['Avanale', 'Cinema', 'Thiess'], categories: ['Food', 'Bills'], calCategories: ['Personal', 'Bayside Cinemas'] };
 const TODAY = '2026-12-19';
 
 test('dates: format, real days, and a sensible window', () => {
@@ -82,6 +82,9 @@ test('fingerprints: same entry, same print', async () => {
 
 test('log text never keeps long numbers and stays short', () => {
     assert.equal(logData({ d: 'acct 12345678' }), '{"d":"acct #"}');
+    assert.equal(logData({ d: 'Test BSB 064-000 acct 1234 5678' }), '{"d":"Test BSB # acct #"}');
+    assert.equal(logData({ date: '2026-12-19', amount: 19999.99, hours: 7.5 }), '{"date":"2026-12-19","amount":19999.99,"hours":7.5}');
+    assert.equal(logData({ d: 'call 0412 345 678' }), '{"d":"call #"}');
     assert.ok(logData({ d: 'x'.repeat(3000) }).length <= 1500);
     assert.ok(logText('y'.repeat(300)).length <= 200);
 });
@@ -174,4 +177,57 @@ test('a race for the same counter is retried', async () => {
     fs.failOnce();
     const r = await runTool(fs, CONFIG, 'add_expense', { date: '2026-12-18', amount: 12.5, category: 'Food', description: 'Lunch' }, NOW);
     assert.match(r.text, /Queued/);
+});
+
+test('shifts with times, including past midnight', () => {
+    const a = checkShift({ job: 'Cinema', date: '2026-12-18', hours: 7, start: '17:30', end: '00:30' }, CONFIG, TODAY);
+    assert.equal(a.entry.start, '17:30');
+    assert.equal(a.entry.end, '00:30');
+    assert.ok(a.key.endsWith('|17:30-00:30'));
+    assert.match(checkShift({ job: 'Cinema', date: '2026-12-18', hours: 7, start: '17:30' }, CONFIG, TODAY).error, /both start and end/);
+    assert.match(checkShift({ job: 'Cinema', date: '2026-12-18', hours: 7, start: '5pm', end: '11pm' }, CONFIG, TODAY).error, /HH:MM/);
+    assert.match(checkShift({ job: 'Cinema', date: '2026-12-18', hours: 7, start: '06:00', end: '23:30' }, CONFIG, TODAY).error, /longer than 16/);
+    assert.equal(checkShift({ job: 'Cinema', date: '2026-12-18', hours: 5 }, CONFIG, TODAY).key, 'shift|Cinema|2026-12-18|5');
+});
+
+test('shift changes and removals', () => {
+    const r = checkShiftChange({ job: 'Cinema', date: '2026-12-20', removed: true }, CONFIG, TODAY);
+    assert.deepEqual([r.entry.type, r.entry.removed], ['shift_change', true]);
+    assert.equal(r.entry.start, undefined);
+    const c = checkShiftChange({ job: 'Cinema', date: '2026-12-20', start: '18:00', end: '23:00', hours: 4.5 }, CONFIG, TODAY);
+    assert.deepEqual([c.entry.start, c.entry.end, c.entry.hours, c.entry.removed], ['18:00', '23:00', 4.5, false]);
+    assert.match(checkShiftChange({ job: 'Cinema', date: '2026-12-20' }, CONFIG, TODAY).error, /new start/);
+    assert.ok(checkShiftChange({ job: 'Bunnings', date: '2026-12-20', removed: true }, CONFIG, TODAY).error);
+    assert.notEqual(r.key, c.key);
+});
+
+test('calendar entries', () => {
+    const e = checkEvent({ title: 'Dentist', date: '2026-12-22', start: '09:00', end: '10:00', category: 'Personal' }, CONFIG, TODAY);
+    assert.deepEqual([e.entry.type, e.entry.title, e.entry.category], ['event', 'Dentist', 'Personal']);
+    assert.equal(checkEvent({ title: 'Dentist', date: '2026-12-22', start: '09:00', end: '10:00' }, CONFIG, TODAY).entry.category, '');
+    assert.match(checkEvent({ title: 'Dentist', date: '2026-12-22', start: '09:00', end: '10:00', category: 'Holidays' }, CONFIG, TODAY).error, /Category/);
+    assert.match(checkEvent({ title: '', date: '2026-12-22', start: '09:00', end: '10:00' }, CONFIG, TODAY).error, /Title/);
+    assert.match(checkEvent({ title: 'Dentist', date: '2026-12-22' }, CONFIG, TODAY).error, /required/);
+    assert.ok(checkEvent({ title: 'Booking ref 12345678', date: '2026-12-22', start: '09:00', end: '10:00' }, CONFIG, TODAY).error);
+});
+
+test('sleep times', () => {
+    const a = checkSleep({ date: '2026-12-20', wake: '06:15', bed: '23:00' }, CONFIG, TODAY);
+    assert.deepEqual([a.entry.wake, a.entry.bed], ['06:15', '23:00']);
+    assert.equal(checkSleep({ date: '2026-12-20', bed: '00:30' }, CONFIG, TODAY).entry.bed, '00:30');   // after midnight
+    assert.equal(checkSleep({ date: '2026-12-20', wake: '07:00' }, CONFIG, TODAY).entry.bed, undefined);
+    assert.match(checkSleep({ date: '2026-12-20' }, CONFIG, TODAY).error, /wake time, a bedtime/);
+    assert.match(checkSleep({ date: '2026-12-20', wake: '03:00' }, CONFIG, TODAY).error, /04:00/);
+    assert.match(checkSleep({ date: '2026-12-20', wake: '08:00', bed: '08:15' }, CONFIG, TODAY).error, /30 minutes/);
+    assert.match(checkSleep({ date: '2026-12-20', bed: '10.30pm' }, CONFIG, TODAY).error, /HH:MM/);
+});
+
+test('the new tools queue entries too', async () => {
+    const fs = fakeStore();
+    assert.match((await runTool(fs, CONFIG, 'add_calendar_entry', { title: 'Dentist', date: '2026-12-22', start: '09:00', end: '10:00' }, NOW)).text, /Queued/);
+    assert.match((await runTool(fs, CONFIG, 'set_sleep', { date: '2026-12-20', bed: '23:00' }, NOW)).text, /Queued/);
+    assert.match((await runTool(fs, CONFIG, 'change_shift', { job: 'Cinema', date: '2026-12-20', removed: true }, NOW)).text, /Queued/);
+    assert.equal((await runTool(fs, CONFIG, 'list_calendar_categories', {}, NOW)).text, 'Personal\nBayside Cinemas');
+    assert.equal(fs.docs.get(`pending/${day}_e1`).type, 'event');
+    assert.equal(fs.docs.get(`pending/${day}_e3`).type, 'shift_change');
 });

@@ -5,15 +5,19 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod';
 import {
     LIMITS, brisbaneToday, utcDayId, checkShift, checkExpense, checkRateChange,
-    fingerprint, logData, logText
+    checkShiftChange, checkEvent, checkSleep, fingerprint, logData, logText
 } from './entries.js';
 import { FirestoreError } from './firestore.js';
 
 const ADD_TOOLS = {
     add_shift: checkShift,
+    change_shift: checkShiftChange,
     add_expense: checkExpense,
-    add_home_loan_rate_change: checkRateChange
+    add_home_loan_rate_change: checkRateChange,
+    add_calendar_entry: checkEvent,
+    set_sleep: checkSleep
 };
+const LISTS = { list_jobs: 'jobs', list_expense_categories: 'categories', list_calendar_categories: 'calCategories' };
 
 const QUEUED = 'Queued. It will show in the app under "From Claude" for the user to approve or reject.';
 
@@ -25,7 +29,7 @@ export async function runTool(fs, config, tool, input, now = new Date()) {
 
     let outcome;   // { result, reason, text, isError, entry?, fp? }
     if (!isAdd) {
-        const names = tool === 'list_jobs' ? (config.jobs || []) : (config.categories || []);
+        const names = config[LISTS[tool]] || [];
         outcome = { result: 'ok', reason: '', text: names.length ? names.join('\n') : '(none set up yet)' };
     } else if (config.enabled !== true) {
         outcome = { result: 'off', reason: 'Switched off in the app', isError: true,
@@ -90,7 +94,7 @@ const source = z.string().max(120).optional()
 export function buildServer(getContext) {
     const server = new McpServer({ name: 'finance-connector', version: '1.0.0' }, {
         instructions: 'Adds entries to the user\'s finance app. Every entry waits for the user to approve it in the app. ' +
-            'Nothing can be read back, so never guess totals. Use list_jobs and list_expense_categories for valid names.'
+            'Nothing can be read back, so never guess totals. Use list_jobs, list_expense_categories and list_calendar_categories for valid names.'
     });
     const writeOnly = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -119,20 +123,75 @@ export function buildServer(getContext) {
         annotations: { ...writeOnly, readOnlyHint: true }
     }, () => call('list_expense_categories', {}));
 
+    const time = (what) => z.string().max(5).describe(`${what}, 24-hour HH:MM`);
+
+    server.registerTool('list_calendar_categories', {
+        title: 'List calendar categories',
+        description: 'The user\'s calendar category names, for add_calendar_entry. Returns names only.',
+        inputSchema: {},
+        annotations: { ...writeOnly, readOnlyHint: true }
+    }, () => call('list_calendar_categories', {}));
+
     server.registerTool('add_shift', {
         title: 'Add a shift',
         description: 'Add a shift the user worked (or is rostered for) at one of their jobs, e.g. from a roster or timesheet email. ' +
-            'Waits for the user\'s approval. Sending the same shift again is ignored.',
+            'With start and end times it also goes on the user\'s calendar. Waits for the user\'s approval. Sending the same shift again is ignored.',
         inputSchema: {
             job: z.string().max(40).describe('One of the names from list_jobs'),
-            date: z.string().max(10).describe('Day of the shift, YYYY-MM-DD'),
+            date: z.string().max(10).describe('Day the shift starts, YYYY-MM-DD'),
             hours: z.number().describe(`Paid hours, ${LIMITS.hoursMin} to ${LIMITS.hoursMax}`),
+            start: time('Start time').optional(),
+            end: time('End time (a time after midnight such as 00:30 means the shift runs past midnight)').optional(),
             public_holiday: z.boolean().optional().describe('True if worked on a public holiday'),
             note: z.string().max(100).optional().describe('Optional short note'),
             source
         },
         annotations: writeOnly
     }, (args) => call('add_shift', args));
+
+    server.registerTool('change_shift', {
+        title: 'Change or remove a shift',
+        description: 'When a roster email says a shift was changed or removed. job and date identify the shift that add_shift sent earlier. ' +
+            'For a change give the new start and end (and paid hours if known). For a removal set removed to true. Waits for the user\'s approval.',
+        inputSchema: {
+            job: z.string().max(40).describe('One of the names from list_jobs'),
+            date: z.string().max(10).describe('Day of the shift, YYYY-MM-DD'),
+            removed: z.boolean().optional().describe('True if the shift was removed or cancelled'),
+            start: time('New start time').optional(),
+            end: time('New end time').optional(),
+            hours: z.number().optional().describe('New paid hours, if known'),
+            source
+        },
+        annotations: writeOnly
+    }, (args) => call('change_shift', args));
+
+    server.registerTool('add_calendar_entry', {
+        title: 'Add a calendar entry',
+        description: 'Add something to the user\'s calendar, e.g. a booking or appointment from an email. Not for shifts (use add_shift). ' +
+            'Waits for the user\'s approval. Sending the same entry again is ignored.',
+        inputSchema: {
+            title: z.string().max(80).describe('Short title, e.g. "Dentist" or "Car service"'),
+            date: z.string().max(10).describe('Day it starts, YYYY-MM-DD'),
+            start: time('Start time'),
+            end: time('End time'),
+            category: z.string().max(40).optional().describe('One of the names from list_calendar_categories, or leave out'),
+            source
+        },
+        annotations: writeOnly
+    }, (args) => call('add_calendar_entry', args));
+
+    server.registerTool('set_sleep', {
+        title: 'Set sleep times',
+        description: 'Set when the user gets up on a day (wake) and/or goes to bed that night (bed), following the sleep rules the user gave you. ' +
+            'A bedtime before 04:00 counts as after midnight that night. Waits for the user\'s approval.',
+        inputSchema: {
+            date: z.string().max(10).describe('The day, YYYY-MM-DD'),
+            wake: time('Get-up time that morning, 04:00 or later').optional(),
+            bed: time('Bedtime that night').optional(),
+            source
+        },
+        annotations: writeOnly
+    }, (args) => call('set_sleep', args));
 
     server.registerTool('add_expense', {
         title: 'Add an expense',

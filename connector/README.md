@@ -160,6 +160,17 @@ Everything it sends waits in the **From Claude** tab for you.
 
 Replace the files in this folder and run `npx wrangler deploy`.
 
+### Without installing wrangler
+
+`deploy.mjs` does the same deploy using only Node. It's how this connector was first set up.
+
+1. Build `dist/index.js` on any computer that has wrangler, using `npx wrangler deploy --dry-run --outdir dist`.
+2. Put your Cloudflare API token in `cloudflare-token.txt` in this folder.
+3. Put any settings to change in `secrets.txt` as `NAME=value` lines.
+4. Run `node deploy.mjs`.
+
+It never prints secrets, and it blanks the two secret values in `secrets.txt` once they're saved. Settings left out of `secrets.txt` keep their current values. `cloudflare-token.txt`, `secrets.txt` and `dist/` are kept out of Git by `.gitignore`.
+
 ## Tests (optional)
 
 - `npm test` checks the input checks.

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261219-222456';
 // ================================================================
 // BACKUP (EXCEL) - the year on screen as a spreadsheet: readable
 // sheets, one per area, plus a hidden "Data" sheet holding everything

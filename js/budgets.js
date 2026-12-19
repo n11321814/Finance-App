@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['budgets.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['budgets.js'] = '20261219-222456';
 // ================================================================
 // BUDGETS - Budget management, tracking, cash flow
 // ================================================================

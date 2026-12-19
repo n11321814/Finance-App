@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261219-222456';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -103,11 +103,11 @@ function makeFirestoreStore(uid, name = '') {
         },
         // Claude connector (claude-connector.js): settings, waiting entries
         // and the request log, all under connector/{uid}
-        watchConnector({ onConfig, onPending, onLog }) {
+        watchConnector({ onConfig, onPending, onLog, onError }) {
             const ref = db.collection('connector').doc(uid);
             const ms = t => (t && t.toMillis) ? t.toMillis() : 0;
             const offs = [
-                ref.onSnapshot(s => onConfig(s.exists ? s.data() : null), e => console.warn('Connector settings stopped:', e)),
+                ref.onSnapshot(s => onConfig(s.exists ? s.data() : null), e => { console.warn('Connector settings stopped:', e); if (onError) onError(e); }),
                 ref.collection('pending').where('status', '==', 'pending').onSnapshot(
                     s => onPending(s.docs.map(d => ({ ...d.data(), id: d.id, at: ms(d.data().at) }))),
                     e => console.warn('Connector entries stopped:', e)),

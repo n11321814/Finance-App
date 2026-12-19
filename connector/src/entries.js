@@ -64,6 +64,27 @@ function checkNumber(value, min, max, label, { minExclusive = false } = {}) {
     return null;
 }
 
+// 24-hour HH:MM -> minutes after midnight, or null
+export function timeToMin(value) {
+    if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+    const [h, m] = value.split(':').map(Number);
+    return h * 60 + m;
+}
+
+// Start and end of something on a day. An end at or before the start
+// means it finishes after midnight. Returns { start, end, minutes } or { error }.
+function checkTimes(input, { required = false, maxMinutes = 16 * 60 } = {}) {
+    const has = (k) => input[k] !== undefined && input[k] !== null && input[k] !== '';
+    if (!has('start') && !has('end')) return required ? { error: 'Start and end times are required (24-hour HH:MM)' } : {};
+    if (!has('start') || !has('end')) return { error: 'Give both start and end times, or neither' };
+    const s = timeToMin(input.start), e = timeToMin(input.end);
+    if (s === null || e === null) return { error: 'Times must be 24-hour HH:MM, e.g. 17:30' };
+    const minutes = (e > s ? e : e + 1440) - s;
+    if (minutes < 15) return { error: 'That\'s shorter than 15 minutes' };
+    if (minutes > maxMinutes) return { error: `That's longer than ${maxMinutes / 60} hours` };
+    return { start: input.start, end: input.end, minutes };
+}
+
 // Each check returns { entry } (the fields to store) or { error }.
 export function checkShift(input, config, today) {
     const jobs = config.jobs || [];
@@ -74,13 +95,90 @@ export function checkShift(input, config, today) {
     const hoursErr = checkNumber(hours, LIMITS.hoursMin, LIMITS.hoursMax, 'Hours');
     if (hoursErr) return { error: hoursErr };
     if (input.public_holiday !== undefined && typeof input.public_holiday !== 'boolean') return { error: 'public_holiday must be true or false' };
+    const times = checkTimes(input);
+    if (times.error) return { error: times.error };
     const note = cleanText(input.note, 100, { label: 'Note' });
     if (note.error) return { error: note.error };
     const source = cleanText(input.source, 120, { label: 'Source' });
     if (source.error) return { error: source.error };
     const entry = { type: 'shift', date: input.date, job: input.job, hours, ph: !!input.public_holiday, source: source.value };
+    if (times.start) { entry.start = times.start; entry.end = times.end; }
     if (note.value) entry.note = note.value;
-    return { entry, key: `shift|${input.job}|${input.date}|${hours}` };
+    return { entry, key: `shift|${input.job}|${input.date}|${hours}${times.start ? `|${times.start}-${times.end}` : ''}` };
+}
+
+// A shift that was changed or removed after it was sent
+export function checkShiftChange(input, config, today) {
+    const jobs = config.jobs || [];
+    if (!jobs.includes(input.job)) return { error: `Job must be one of: ${jobs.join(', ') || '(none set up)'}` };
+    const dateErr = checkDate(input.date, today);
+    if (dateErr) return { error: dateErr };
+    if (input.removed !== undefined && typeof input.removed !== 'boolean') return { error: 'removed must be true or false' };
+    const source = cleanText(input.source, 120, { label: 'Source' });
+    if (source.error) return { error: source.error };
+    const entry = { type: 'shift_change', date: input.date, job: input.job, removed: !!input.removed, source: source.value };
+    if (!entry.removed) {
+        const times = checkTimes(input);
+        if (times.error) return { error: times.error };
+        if (times.start) { entry.start = times.start; entry.end = times.end; }
+        if (input.hours !== undefined && input.hours !== null) {
+            const hours = round2(input.hours);
+            const hoursErr = checkNumber(hours, LIMITS.hoursMin, LIMITS.hoursMax, 'Hours');
+            if (hoursErr) return { error: hoursErr };
+            entry.hours = hours;
+        }
+        if (!entry.start && entry.hours === undefined) return { error: 'Give the new start and end times or hours, or set removed to true' };
+    }
+    return { entry, key: `change|${input.job}|${input.date}|${entry.removed ? 'removed' : `${entry.start || ''}-${entry.end || ''}|${entry.hours ?? ''}`}` };
+}
+
+// Something for the calendar, e.g. a booking or appointment
+export function checkEvent(input, config, today) {
+    const dateErr = checkDate(input.date, today);
+    if (dateErr) return { error: dateErr };
+    const title = cleanText(input.title, 80, { required: true, label: 'Title' });
+    if (title.error) return { error: title.error };
+    const times = checkTimes(input, { required: true, maxMinutes: 24 * 60 - 15 });
+    if (times.error) return { error: times.error };
+    const cats = config.calCategories || [];
+    if (input.category !== undefined && input.category !== '' && !cats.includes(input.category)) {
+        return { error: `Category must be one of: ${cats.join(', ') || '(none set up)'}, or left out` };
+    }
+    const source = cleanText(input.source, 120, { label: 'Source' });
+    if (source.error) return { error: source.error };
+    const norm = title.value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    return {
+        entry: { type: 'event', date: input.date, title: title.value, start: times.start, end: times.end, category: input.category || '', source: source.value },
+        key: `event|${input.date}|${times.start}-${times.end}|${norm}`
+    };
+}
+
+// When to get up on a day and/or go to bed that night. A bedtime before
+// 4am counts as that night (after midnight).
+export function checkSleep(input, config, today) {
+    const dateErr = checkDate(input.date, today);
+    if (dateErr) return { error: dateErr };
+    const has = (k) => input[k] !== undefined && input[k] !== null && input[k] !== '';
+    if (!has('wake') && !has('bed')) return { error: 'Give a wake time, a bedtime, or both (24-hour HH:MM)' };
+    const entry = { type: 'sleep', date: input.date };
+    let wakeMin = null, bedMin = null;
+    if (has('wake')) {
+        wakeMin = timeToMin(input.wake);
+        if (wakeMin === null) return { error: 'Wake time must be 24-hour HH:MM, e.g. 06:15' };
+        if (wakeMin < 240) return { error: 'Wake time must be 04:00 or later (days run 4am to 4am)' };
+        entry.wake = input.wake;
+    }
+    if (has('bed')) {
+        bedMin = timeToMin(input.bed);
+        if (bedMin === null) return { error: 'Bedtime must be 24-hour HH:MM, e.g. 22:30' };
+        if (bedMin < 240) bedMin += 1440;
+        entry.bed = input.bed;
+    }
+    if (wakeMin !== null && bedMin !== null && bedMin - wakeMin < 30) return { error: 'Bedtime must be at least 30 minutes after waking' };
+    const source = cleanText(input.source, 120, { label: 'Source' });
+    if (source.error) return { error: source.error };
+    entry.source = source.value;
+    return { entry, key: `sleep|${input.date}|${entry.wake || ''}|${entry.bed || ''}` };
 }
 
 export function checkExpense(input, config, today) {
@@ -126,16 +224,23 @@ export async function fingerprint(key) {
     return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
 }
 
+// Blank out runs of 6 or more digits, even with spaces or dashes between
+// them (account, BSB, card, order and phone numbers). Dates like
+// 2026-12-19 are kept.
+export function scrubNumbers(s) {
+    return String(s).replace(/\d(?:[\s-]?\d){5,}/g, m => /^\d{4}-\d{2}-\d{2}$/.test(m) ? m : '#');
+}
+
 // What goes in the log: what Claude sent, minus anything that looks like an
 // account number, kept short
 export function logData(input) {
     let s;
     try { s = JSON.stringify(input ?? {}); } catch { s = '{}'; }
-    s = s.replace(/\d{6,}/g, '#');
+    s = scrubNumbers(s);
     return s.length > 1500 ? s.slice(0, 1497) + '...' : s;
 }
 
 export function logText(s, max = 200) {
-    const v = String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\d{6,}/g, '#');
+    const v = scrubNumbers(String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' '));
     return v.length > max ? v.slice(0, max - 3) + '...' : v;
 }

@@ -74,7 +74,7 @@ service cloud.firestore {
     //
     // Your app (Google sign-in, your account) can do anything here.
     // The connector account can only:
-    //   - read the settings
+    //   - read the settings (on/off, and job and category names)
     //   - check whether an identical entry was already sent
     //   - add entries (only while switched on) and log lines
     // Every write must add one to today's count in the same batch, capped at
@@ -84,6 +84,8 @@ service cloud.firestore {
     function isDate(s) {
       return s is string && s.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
+    function isTime(s) { return s is string && s.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'); }
+    function optTime(d, k) { return !(k in d) || isTime(d[k]); }
     // Short text with no long runs of digits (account numbers and the like)
     function safeText(s, n) {
       return s is string && s.size() <= n && !s.matches('(?s).*[0-9]{6,}.*');
@@ -119,7 +121,7 @@ service cloud.firestore {
       function pendingPath(id) { return /databases/$(database)/documents/connector/$(owner)/pending/$(id); }
 
       function validEntry(d) {
-        return d.type in ['shift', 'expense', 'rate']
+        return d.type in ['shift', 'shift_change', 'expense', 'rate', 'event', 'sleep']
           && d.status == 'pending'
           && d.at == request.time
           && d.fp is string && d.fp.matches('^[a-f0-9]{40}$')
@@ -127,12 +129,30 @@ service cloud.firestore {
           && isDate(d.date)
           && (
             (d.type == 'shift'
-              && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'job', 'hours', 'ph', 'note'])
+              && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'job', 'hours', 'ph', 'note', 'start', 'end'])
               && d.keys().hasAll(['type', 'status', 'at', 'fp', 'source', 'date', 'job', 'hours', 'ph'])
               && d.job in cfg().get('jobs', [])
               && d.hours is number && d.hours >= 0.25 && d.hours <= 16
               && d.ph is bool
+              && optTime(d, 'start') && optTime(d, 'end') && (('start' in d) == ('end' in d))
               && (!('note' in d) || safeText(d.note, 100)))
+            || (d.type == 'shift_change'
+              && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'job', 'removed', 'start', 'end', 'hours'])
+              && d.keys().hasAll(['type', 'status', 'at', 'fp', 'source', 'date', 'job', 'removed'])
+              && d.job in cfg().get('jobs', [])
+              && d.removed is bool
+              && optTime(d, 'start') && optTime(d, 'end') && (('start' in d) == ('end' in d))
+              && (!('hours' in d) || (d.hours is number && d.hours >= 0.25 && d.hours <= 16)))
+            || (d.type == 'event'
+              && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'title', 'start', 'end', 'category'])
+              && d.keys().hasAll(['type', 'status', 'at', 'fp', 'source', 'date', 'title', 'start', 'end', 'category'])
+              && safeText(d.title, 80) && d.title.size() > 0
+              && isTime(d.start) && isTime(d.end)
+              && (d.category == '' || d.category in cfg().get('calCategories', [])))
+            || (d.type == 'sleep'
+              && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'wake', 'bed'])
+              && d.keys().hasAll(['type', 'status', 'at', 'fp', 'source', 'date'])
+              && optTime(d, 'wake') && optTime(d, 'bed') && (('wake' in d) || ('bed' in d)))
             || (d.type == 'expense'
               && d.keys().hasOnly(['type', 'status', 'at', 'fp', 'source', 'date', 'amount', 'category', 'description', 'split'])
               && d.keys().hasAll(['type', 'status', 'at', 'fp', 'source', 'date', 'amount', 'category', 'description', 'split'])
@@ -176,7 +196,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['at', 'tool', 'result', 'reason', 'data'])
           && request.resource.data.keys().hasAll(['at', 'tool', 'result', 'reason', 'data'])
           && request.resource.data.at == request.time
-          && request.resource.data.tool in ['list_jobs', 'list_expense_categories', 'add_shift', 'add_expense', 'add_home_loan_rate_change', 'other']
+          && request.resource.data.tool in ['list_jobs', 'list_expense_categories', 'list_calendar_categories', 'add_shift', 'change_shift',
+              'add_expense', 'add_home_loan_rate_change', 'add_calendar_entry', 'set_sleep', 'other']
           && request.resource.data.result in ['ok', 'queued', 'duplicate', 'rejected', 'off', 'limit']
           && safeText(request.resource.data.reason, 200)
           && safeText(request.resource.data.data, 1500);

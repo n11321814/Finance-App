@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261219-222456';
 // ================================================================
 // SHARED CALENDAR - the calendar lives in the same shared document as
 // Shopping (shared/{owner uid}), in its own fields:
@@ -39,6 +39,9 @@ function normalizeCalendarEvent(e) {
         travelBefore: Math.max(0, Math.round(Number(e.travelBefore) || 0)),
         travelAfter: Math.max(0, Math.round(Number(e.travelAfter) || 0)),
         unlocked: !!e.unlocked,
+        // Set on entries added from the Claude connector, so a later change
+        // or removal of that shift finds it
+        claudeKey: typeof e.claudeKey === 'string' ? e.claudeKey.slice(0, 120) : '',
         createdBy: who(e.createdBy),
         createdAt: Number(e.createdAt) || null,
         updatedBy: who(e.updatedBy),

@@ -2505,3 +2505,6 @@ body.nav-collapsed .tab .tab-badge { position: absolute; top: 2px; right: 4px; m
     .cc-log th:nth-child(4), .cc-log td:nth-child(4) { display: none; }
 }
 .cc-buttons .btn:disabled, .cc-actions .btn:disabled { opacity: 0.35; cursor: not-allowed; filter: grayscale(0.6); }
+.cc-shift_change .cc-kind { border-color: var(--signal-blue); color: var(--blue-light); }
+.cc-event .cc-kind { border-color: var(--signal-amber); color: var(--signal-amber); }
+.cc-sleep .cc-kind { border-color: #6366f1; color: #a5b4fc; }

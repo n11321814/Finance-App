@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261219-162013';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261219-222456';
 // ================================================================
 // FROM CLAUDE - entries a Claude scheduled task sent through the
 // connector (see connector/README.md). They wait in your Firebase under
@@ -18,7 +18,8 @@ const connector = {
     unsub: null,
     busy: new Set(),        // entries being approved or rejected right now
     namesTimer: null,
-    cleaned: false
+    cleaned: false,
+    error: null             // Firebase refused the settings (rules not published?)
 };
 
 function connectorAvailable() {
@@ -32,7 +33,8 @@ function startConnector() {
     connector.unsub = cloudStore.watchConnector({
         onConfig: cfg => { connector.config = cfg; syncConnectorNames(); renderClaudeTab(); },
         onPending: list => { connector.pending = list; renderClaudeTab(); },
-        onLog: list => { connector.log = list; renderClaudeTab(); cleanOldConnectorDocs(); }
+        onLog: list => { connector.log = list; renderClaudeTab(); cleanOldConnectorDocs(); },
+        onError: e => { connector.error = (e && e.code) || 'error'; renderClaudeTab(); }
     });
 }
 
@@ -43,13 +45,15 @@ function stopConnector() {
     connector.pending = [];
     connector.log = [];
     connector.cleaned = false;
+    connector.error = null;
 }
 
 // Job and category names the connector may use. Names only.
 function connectorNames() {
     return {
         jobs: JOBS.map(j => j.name),
-        categories: [...(appData.categories || DEFAULT_CATEGORIES)]
+        categories: [...(appData.categories || DEFAULT_CATEGORIES)],
+        calCategories: (calData().groups || []).filter(g => g.id !== 'sleep').map(g => g.name)
     };
 }
 
@@ -59,7 +63,8 @@ function syncConnectorNames() {
     if (!connectorAvailable() || !connector.config || calPreviewing()) return;
     const want = connectorNames();
     const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
-    if (same(want.jobs, connector.config.jobs) && same(want.categories, connector.config.categories)) return;
+    if (same(want.jobs, connector.config.jobs) && same(want.categories, connector.config.categories)
+        && same(want.calCategories, connector.config.calCategories)) return;
     clearTimeout(connector.namesTimer);
     connector.namesTimer = setTimeout(() => {
         cloudStore.setConnector(connectorNames()).catch(e => console.warn('Connector names not saved:', e));
@@ -112,6 +117,47 @@ function copyConnectorText(text) {
     catch (e) { prompt('Copy this:', text); }
 }
 
+// ---- calendar helpers ---------------------------------------------------------
+
+function ccMin(hhmm) {
+    const m = /^(\d{2}):(\d{2})$/.exec(hhmm || '');
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+// Start and end in minutes from the day's midnight (end past midnight > 1440)
+function ccSpan(start, end) {
+    const s = ccMin(start), e = ccMin(end);
+    if (s === null || e === null) return null;
+    return { s, e: e > s ? e : e + 1440 };
+}
+// The calendar category for a job (Cinema goes in "Bayside Cinemas")
+function ccJobGroup(jobName) {
+    const groups = calData().groups || [];
+    const n = String(jobName).toLowerCase();
+    const g = groups.find(x => x.id === n) || groups.find(x => x.name.toLowerCase().includes(n));
+    return g ? g.id : '';
+}
+function ccShiftKey(job, date) { return `shift|${job}|${date}`; }
+function ccClaudeEvents(key) {
+    return (calData().events || []).filter(ev => ev.claudeKey === key);
+}
+// The income shift Claude added for this job and day (this year's file)
+function ccClaudeIncomeShift(job, date) {
+    const j = JOBS.find(x => x.name === job);
+    if (!j) return null;
+    for (const w of appData.income || []) {
+        const sh = (w.shifts || []).find(x => x.claudeKey === ccShiftKey(job, date));
+        if (sh) return { week: w, shift: sh };
+    }
+    return null;
+}
+function ccRealUid() { return calRealMe().uid; }
+function ccFmtMin(min) {
+    const m = ((min % 1440) + 1440) % 1440;
+    const h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0');
+    return `${((h + 11) % 12) + 1}:${mm}${h < 12 ? 'am' : 'pm'}`;
+}
+function ccFmtTime(hhmm) { const m = ccMin(hhmm); return m === null ? '' : ccFmtMin(m); }
+
 // ---- checking an entry ----------------------------------------------------
 
 function connectorFyLabel(start) { return `${start}-${String((start + 1) % 100).padStart(2, '0')}`; }
@@ -140,6 +186,27 @@ function pendingIssues(p) {
             if (!isJobActiveInWeek(job.id, week)) warnings.push(`${job.name} isn't set as active that week`);
         }
         if (p.date > toLocalISODate()) warnings.push('This shift is in the future');
+        if (p.start && ccClaudeEvents(ccShiftKey(p.job, p.date)).length) warnings.push('There\'s already a shift from Claude on the calendar that day');
+    } else if (p.type === 'shift_change') {
+        const inc = ccClaudeIncomeShift(p.job, p.date);
+        const evs = ccClaudeEvents(ccShiftKey(p.job, p.date));
+        if (!inc && !evs.length) blocking.push('No shift from Claude that day to change. Change it yourself if it was entered by hand.');
+        else {
+            if (!inc) warnings.push('Hours aren\'t in this year\'s file, so only the calendar changes');
+            if (!evs.length && !p.removed && p.start) warnings.push('That shift isn\'t on the calendar, so only the hours change');
+        }
+    } else if (p.type === 'event') {
+        if ((calData().events || []).some(ev => ev.date === p.date && ev.startTime === p.start && ev.title.toLowerCase() === String(p.title).toLowerCase())) {
+            warnings.push('Already on the calendar at that time');
+        }
+        if (p.category && !(calData().groups || []).some(g => g.name === p.category)) warnings.push(`"${p.category}" isn't a calendar category any more`);
+    } else if (p.type === 'sleep') {
+        const cur = calSleepFor(p.date, ccRealUid());
+        const wake = p.wake ? ccMin(p.wake) : cur.wake;
+        let bed = p.bed ? ccMin(p.bed) : cur.bed;
+        if (p.bed && bed < 240) bed += 1440;
+        if (bed - wake < 30) blocking.push('Bedtime would be before getting up');
+        if (wake === cur.wake && bed === cur.bed) warnings.push('Your sleep is already set to this');
     } else if (p.type === 'expense') {
         if ((appData.expenses || []).some(e => e.date === p.date && Math.abs(Number(e.amount) - p.amount) < 0.005)) {
             warnings.push('There\'s already an expense for this amount on this day');
@@ -162,9 +229,49 @@ function applyPending(p) {
         let w = appData.income.find(x => x.date === week);
         if (!w) { w = { week: getWeekNumber(week), date: week, shifts: [] }; appData.income.push(w); }
         if (!w.shifts) w.shifts = [];
-        w.shifts.push({ job: job.id, hours: Number(p.hours), id: genId(), ph: !!p.ph && jobHasPh(job.id) });
+        w.shifts.push({ job: job.id, hours: Number(p.hours), id: genId(), ph: !!p.ph && jobHasPh(job.id),
+            date: p.date, claudeKey: ccShiftKey(p.job, p.date) });
         if (typeof openWeeks !== 'undefined') openWeeks.add(week);
+        const span = p.start ? ccSpan(p.start, p.end) : null;
+        if (span) {
+            calCreateEvent(p.date, span.s, span.e, job.name, { group: ccJobGroup(job.name), claudeKey: ccShiftKey(p.job, p.date) });
+            return `Added ${p.hours}h at ${job.name} and put it on the calendar`;
+        }
         return `Added ${p.hours}h at ${job.name}`;
+    }
+    if (p.type === 'shift_change') {
+        const key = ccShiftKey(p.job, p.date);
+        const inc = ccClaudeIncomeShift(p.job, p.date);
+        const evs = ccClaudeEvents(key);
+        if (p.removed) {
+            if (inc) inc.week.shifts = inc.week.shifts.filter(x => x !== inc.shift);
+            if (evs.length) calData().events = calData().events.filter(ev => ev.claudeKey !== key);
+            return `Removed the ${p.job} shift on ${fmtConnectorDate(p.date)}`;
+        }
+        const span = p.start ? ccSpan(p.start, p.end) : null;
+        // Hours: as sent, or moved by the same amount as the shift's length
+        if (inc) {
+            if (p.hours !== undefined) inc.shift.hours = Number(p.hours);
+            else if (span && evs[0]) {
+                const old = calSpan(evs[0]);
+                inc.shift.hours = Math.max(0.25, Math.round((inc.shift.hours + ((span.e - span.s) - (old.e - old.s)) / 60) * 100) / 100);
+            }
+        }
+        if (span) evs.forEach(ev => { Object.assign(ev, calPlace(p.date, span.s, span.e)); calStamp(ev); });
+        return `Changed the ${p.job} shift on ${fmtConnectorDate(p.date)}`;
+    }
+    if (p.type === 'event') {
+        const span = ccSpan(p.start, p.end);
+        const group = p.category ? ((calData().groups || []).find(g => g.name === p.category)?.id || '') : '';
+        calCreateEvent(p.date, span.s, span.e, p.title, { group, claudeKey: `event|${p.id}` });
+        return `Added "${p.title}" to the calendar`;
+    }
+    if (p.type === 'sleep') {
+        const cur = calSleepFor(p.date, ccRealUid());
+        let bed = p.bed ? ccMin(p.bed) : cur.bed;
+        if (p.bed && bed < 240) bed += 1440;
+        setSleepDay(p.date, p.wake ? ccMin(p.wake) : cur.wake, bed);
+        return `Sleep set for ${fmtConnectorDate(p.date)}`;
     }
     if (p.type === 'expense') {
         const amount = Math.round(Number(p.amount) * 100) / 100;
@@ -263,7 +370,20 @@ function fmtConnectorTime(ms) {
 function pendingSummary(p) {
     const e = escapeHtml;
     if (p.type === 'shift') {
-        return { kind: 'Shift', main: `${e(p.job)} · ${e(fmtConnectorDate(p.date))} · ${e(String(p.hours))}h${p.ph ? ' · public holiday' : ''}`, note: p.note };
+        const times = p.start ? ` · ${e(ccFmtTime(p.start))} to ${e(ccFmtTime(p.end))}` : '';
+        return { kind: 'Shift', main: `${e(p.job)} · ${e(fmtConnectorDate(p.date))}${times} · ${e(String(p.hours))}h${p.ph ? ' · public holiday' : ''}`, note: p.note };
+    }
+    if (p.type === 'shift_change') {
+        const what = p.removed ? 'removed'
+            : [p.start ? `now ${ccFmtTime(p.start)} to ${ccFmtTime(p.end)}` : '', p.hours !== undefined ? `${p.hours}h` : ''].filter(Boolean).join(' · ');
+        return { kind: p.removed ? 'Shift removed' : 'Shift changed', main: `${e(p.job)} · ${e(fmtConnectorDate(p.date))} · ${e(what)}` };
+    }
+    if (p.type === 'event') {
+        return { kind: 'Calendar', main: `${e(p.title)} · ${e(fmtConnectorDate(p.date))} · ${e(ccFmtTime(p.start))} to ${e(ccFmtTime(p.end))}${p.category ? ' · ' + e(p.category) : ''}` };
+    }
+    if (p.type === 'sleep') {
+        const parts = [p.wake ? `up ${ccFmtTime(p.wake)}` : '', p.bed ? `bed ${ccFmtTime(p.bed)}` : ''].filter(Boolean).join(' · ');
+        return { kind: 'Sleep', main: `${e(fmtConnectorDate(p.date))} · ${e(parts)}` };
     }
     if (p.type === 'expense') {
         return { kind: 'Expense', main: `${e(p.description)} · <span class="private">$${Number(p.amount).toFixed(2)}</span> · ${e(p.category)} · ${e(fmtConnectorDate(p.date))}${p.split ? ' · split' : ''}` };
@@ -291,6 +411,13 @@ function renderClaudeTab() {
         setup.innerHTML = '<p class="muted">Sign in to use the Claude connector.</p>';
         if (status) status.textContent = '';
         pendingEl.innerHTML = ''; logEl.innerHTML = ''; if (bulk) bulk.innerHTML = '';
+        return;
+    }
+    if (connector.error && connector.config === undefined) {
+        if (status) status.textContent = '';
+        setup.innerHTML = connector.error === 'permission-denied'
+            ? '<p class="cc-warn bad">Firebase refused access to the connector settings. Publish the latest <b>firestore.rules</b> (Firebase console > Firestore > Rules), then reload the app.</p>'
+            : '<p class="cc-warn bad">Couldn\'t load the connector settings. Check your connection and reload the app.</p>';
         return;
     }
     if (connector.config === undefined) {
@@ -333,7 +460,8 @@ function renderClaudeTab() {
                 <input id="claudeBotUid" type="text" value="${escapeHtml(cfg.botUid || '')}" placeholder="From Firebase > Authentication" maxlength="40">
                 <button class="btn btn-outline btn-sm" onclick="saveConnectorBot()">Save</button></div>
             <div class="cc-field muted">Job names sent: ${escapeHtml((cfg.jobs || []).join(', ') || 'none yet')}<br>
-                Categories sent: ${escapeHtml((cfg.categories || []).join(', ') || 'none yet')}</div>
+                Categories sent: ${escapeHtml((cfg.categories || []).join(', ') || 'none yet')}<br>
+                Calendar categories sent: ${escapeHtml((cfg.calCategories || []).join(', ') || 'none yet')}</div>
         </details>`;
 
     // Waiting list, oldest first
