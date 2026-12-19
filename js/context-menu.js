@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['context-menu.js'] = '20261219-162013';
 // ================================================================
 // RIGHT-CLICK MENUS - quick actions on calendar events and empty slots,
 // weeks and shifts, expenses, partner payments and list items.

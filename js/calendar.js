@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261219-162013';
 // ================================================================
 // CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)

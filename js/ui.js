@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261219-162013';
 // ================================================================
 // UI UPDATE - Orchestrates all rendering
 // ================================================================
@@ -39,6 +39,7 @@ function updateUI() {
     try { renderTimeSummary(); } catch(e) { console.warn('renderTimeSummary failed:', e); }
     try { renderCalMetrics(); } catch(e) { console.warn('renderCalMetrics failed:', e); }
     try { renderPreviewButton(); } catch(e) { console.warn('renderPreviewButton failed:', e); }
+    try { applyDueRateChanges(); renderClaudeTab(); syncConnectorNames(); } catch(e) { console.warn('Claude tab failed:', e); }
     try { renderLists(); } catch(e) { console.warn('renderLists failed:', e); }
     try { renderShopping(); } catch(e) { console.warn('renderShopping failed:', e); }
     try { renderRateTracker(); } catch(e) { console.warn('renderRateTracker failed:', e); }

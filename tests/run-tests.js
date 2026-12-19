@@ -16,7 +16,7 @@ const vm = require('vm');
 
 const JS_DIR = path.join(__dirname, '..', 'js');
 const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js',
-    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'shared-calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
+    'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'shared-calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'claude-connector.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
 
 // Data as the app would store it (normalised), for seeding the fake database
 function normalizeForTest(app, raw) {
@@ -434,7 +434,7 @@ function tabLayoutTests() {
     });
     test('Tabs: unknown or missing tabs are tidied up', () => {
         const n = app.run("normalizeTabLayout({ order: ['tax', 'nope', 'tax'], names: { nope: 'x', income: '  Pay  ' } })");
-        eq(n.order[0], 'tax'); eq(n.order.length, 12); eq(n.names.income, 'Pay'); ok(!n.names.nope);
+        eq(n.order[0], 'tax'); eq(n.order.length, 13); eq(n.names.income, 'Pay'); ok(!n.names.nope);
     });
 }
 
@@ -2250,6 +2250,124 @@ const autosaveChecks = (async () => {
     test('A broken file imports nothing', () => ok(cloud2.writes === writes && /isn't a valid data file/.test(fresh.dialogs[fresh.dialogs.length - 1])));
 })();
 module.exports.pending = Promise.all([module.exports.pending, autosaveChecks]);
+
+// ---------- From Claude: entries waiting for approval ----------
+const claudeChecks = (async () => {
+    const app = makeApp('2026-12-19T09:00:00+10:00');
+    app.load(sampleData());
+    // A stand-in for the connector part of the cloud store
+    app.ctx.__cc = { writes: [], decided: [] };
+    app.run(`cloudStore = {
+        watchConnector(h) { __cc.h = h; return () => { __cc.stopped = true; }; },
+        setConnector(f) { __cc.writes.push(f); return Promise.resolve(); },
+        decidePending(id, status) { __cc.decided.push([id, status]); return Promise.resolve(); },
+        oldConnectorDocs() { return Promise.resolve([]); },
+        deleteConnectorDocs() { return Promise.resolve(); }
+    }; signedInUser = { uid: 'ownerUid12345678901234567890', email: 'nic@example.com' }; startConnector();`);
+    const cfg = { enabled: true, botUid: 'B'.repeat(28), jobs: ['Avanale', 'Cinema', 'Thiess'], categories: JSON.parse(app.run('JSON.stringify(appData.categories)')) };
+    app.ctx.__cfg = cfg;
+    app.run('__cc.h.onConfig(__cfg)');
+    const P = [
+        { id: '2026-12-18_e1', type: 'shift', date: '2026-12-18', job: 'Cinema', hours: 5.5, ph: false, source: 'Deputy email', at: 1, status: 'pending' },
+        { id: '2026-12-18_e2', type: 'expense', date: '2026-12-10', amount: 79.95, category: app.run('appData.categories[0]'), description: 'NBN bill', split: true, source: 'amaysim', at: 2, status: 'pending' },
+        { id: '2026-12-18_e3', type: 'rate', date: '2026-12-01', rate: 5.79, lender: 'Macquarie', at: 3, status: 'pending' },
+        { id: '2026-12-18_e4', type: 'rate', date: '2027-01-15', rate: 5.5, lender: 'Macquarie', at: 4, status: 'pending' },
+        { id: '2026-12-18_e5', type: 'shift', date: '2026-06-20', job: 'Cinema', hours: 4, ph: false, at: 5, status: 'pending' },
+        { id: '2026-12-18_e6', type: 'expense', date: '2026-12-11', amount: 12, category: app.run('appData.categories[0]'), description: 'Lunch', split: false, at: 6, status: 'pending' }
+    ];
+    app.ctx.__p = P;
+    app.run('__cc.h.onPending(__p); renderClaudeTab()');
+    const html = app.els.claudePending.innerHTML;
+    test('Claude tab: waiting entries listed, amounts hidden with Hide figures', () => {
+        ok(/Cinema/.test(html) && /NBN bill/.test(html) && /Macquarie/.test(html), 'all listed');
+        ok(/<span class="private">\$79\.95<\/span>/.test(html), 'amount marked private');
+        eq(app.els.claudeBadge.textContent, '6', 'badge count');
+        ok(/On/.test(app.els.claudeStatus.textContent), 'status on');
+    });
+    test('Claude tab: an entry in another financial year can\'t be approved here', () => {
+        const i = JSON.parse(app.run(`JSON.stringify(pendingIssues(__p[4]))`));
+        ok(i.blocking.length && /FY 2025-26/.test(i.blocking[0]), JSON.stringify(i));
+        eq(JSON.parse(app.run(`JSON.stringify(pendingIssues(__p[0]))`)).blocking.length, 0);
+    });
+
+    const shiftsBefore = app.run(`(appData.income.find(w => w.date === '2026-12-17') || { shifts: [] }).shifts.length`);
+    await app.run(`decidePending('2026-12-18_e1', true)`);
+    test('Approving a shift adds it to its Thursday week (Fri 18 Dec goes in the week of Thu 17)', () => {
+        const w = JSON.parse(app.run(`JSON.stringify(appData.income.find(w => w.date === '2026-12-17'))`));
+        eq(w.shifts.length, shiftsBefore + 1);
+        ok(w.shifts.some(sh => sh.job === 2 && sh.hours === 5.5 && !sh.ph), 'cinema 5.5h');
+        ok(app.run(`appData.claudeImported.includes('2026-12-18_e1')`), 'remembered');
+        eq(JSON.stringify(app.ctx.__cc.decided[0]), JSON.stringify(['2026-12-18_e1', 'approved']));
+    });
+    await app.run(`decidePending('2026-12-18_e1', true)`);
+    test('Approving the same entry again doesn\'t add it twice', () => {
+        eq(app.run(`appData.income.find(w => w.date === '2026-12-17').shifts.length`), shiftsBefore + 1);
+    });
+    test('A shift that matches one already there is flagged', () => {
+        const i = JSON.parse(app.run(`JSON.stringify(pendingIssues({ ...__p[0], id: 'other' }))`));
+        ok(i.warnings.some(w => /already has a shift/.test(w)), JSON.stringify(i));
+    });
+
+    const expBefore = app.run('appData.expenses.length');
+    await app.run(`decidePending('2026-12-18_e2', true)`);
+    test('Approving an expense adds it, split in half', () => {
+        const e = JSON.parse(app.run('JSON.stringify(appData.expenses[appData.expenses.length - 1])'));
+        eq(app.run('appData.expenses.length'), expBefore + 1);
+        ok(e.description === 'NBN bill' && e.amount === 79.95 && e.split && e.myShare === 39.98, JSON.stringify(e));
+    });
+
+    app.run('appData.loan.rate = 6.1');
+    await app.run(`decidePending('2026-12-18_e3', true)`);
+    test('Approving a rate change that has started sets your loan rate', () => {
+        eq(app.run('appData.loan.rate'), 5.79);
+        eq(app.run('appData.loan.rateChanges.length'), 1);
+    });
+    await app.run(`decidePending('2026-12-18_e4', true)`);
+    test('A future rate change waits until its date', () => {
+        eq(app.run('appData.loan.rate'), 5.79);
+        eq(app.run('appData.loan.rateChanges.length'), 2);
+        app.run('appData.loan.rate = 5.6; applyDueRateChanges()');
+        eq(app.run('appData.loan.rate'), 5.6, 'your own edit is kept');
+    });
+
+    const expCount = app.run('appData.expenses.length');
+    await app.run(`decidePending('2026-12-18_e6', false)`);
+    test('Rejecting changes nothing in your data', () => {
+        eq(app.run('appData.expenses.length'), expCount);
+        ok(app.ctx.__cc.decided.some(d => d[0] === '2026-12-18_e6' && d[1] === 'rejected'));
+    });
+
+    await app.run(`decidePending('2026-12-18_e5', true)`);
+    test('An entry blocked by its year isn\'t applied', () => {
+        ok(!app.ctx.__cc.decided.some(d => d[0] === '2026-12-18_e5'), 'not decided');
+        ok(app.dialogs.some(d => /FY 2025-26/.test(d)), 'told why');
+    });
+
+    test('Job and category names are kept in step, names only', async () => {
+        app.run(`appData.categories.push('Pets')`);
+        app.run('syncConnectorNames()');
+    });
+    await new Promise(r => setTimeout(r, 1700));
+    test('...and written a moment later', () => {
+        const w = app.ctx.__cc.writes[app.ctx.__cc.writes.length - 1];
+        ok(w && w.categories.includes('Pets') && w.jobs.join() === 'Avanale,Cinema,Thiess', JSON.stringify(w));
+        eq(Object.keys(w).sort().join(), 'categories,jobs', 'nothing else sent');
+    });
+
+    test('The data file keeps the new bits tidy', () => {
+        app.ctx.__raw2 = { loan: { rateChanges: [{ date: '2026-12-01', rate: '5.7', lender: 'X' }, { date: 'bad', rate: 1 }] }, claudeImported: ['a', 5] };
+        const n = JSON.parse(app.run('JSON.stringify(normalizeAppData(__raw2))'));
+        eq(JSON.stringify(n.loan.rateChanges), JSON.stringify([{ date: '2026-12-01', rate: 5.7, lender: 'X' }]));
+        eq(JSON.stringify(n.claudeImported), '["a"]');
+    });
+
+    app.run('stopConnector(); renderClaudeTab()');
+    test('Stopping clears the tab', () => ok(app.ctx.__cc.stopped && app.els.claudeBadge.textContent === ''));
+    const member = makeApp('2026-12-19T09:00:00+10:00');
+    member.run(`memberMode = true; cloudStore = { watchConnector() { throw new Error('should not watch'); } }; startConnector();`);
+    test('Your partner\'s account never loads the connector', () => ok(!member.run('connector.unsub')));
+})();
+module.exports.pending = Promise.all([module.exports.pending, claudeChecks]);
 
 // ---------- report ----------
 splitPartnerTests();

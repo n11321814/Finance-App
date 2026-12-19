@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261219-162013';
 // ================================================================
 // SHARED CALENDAR - the calendar lives in the same shared document as
 // Shopping (shared/{owner uid}), in its own fields:

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['tab-layout.js'] = '20261219-162013';
 // ================================================================
 // TAB LAYOUT - drag the tabs into your own order and rename them
 // (right-click a tab, or double-click its name). Saved with your data
@@ -8,7 +8,8 @@
 const DEFAULT_TABS = [
     ['dashboard', 'Dashboard'], ['income', 'Income'], ['expenses', 'Expenses'], ['home', 'Home'],
     ['tax', 'Tax'], ['networth', 'Net Worth'], ['calendar', 'Calendar'], ['lists', 'Lists'],
-    ['shopping', 'Shopping'], ['rates', 'Home Loans'], ['investments', 'Investments'], ['planning', 'Planning']
+    ['shopping', 'Shopping'], ['rates', 'Home Loans'], ['investments', 'Investments'], ['planning', 'Planning'],
+    ['claude', 'From Claude']
 ];
 
 function normalizeTabLayout(layout) {

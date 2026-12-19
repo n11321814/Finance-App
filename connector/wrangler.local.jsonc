@@ -1,0 +1,27 @@
+// Only for local testing (npm run test:local). Talks to the Firebase
+// emulators and a fake Google on this computer. Never deploy this file.
+{
+  "name": "finance-connector-local",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "local" }],
+  "vars": {
+    "LOCAL_TEST": "yes",
+    "PUBLIC_URL": "http://localhost:8787",
+    "FIREBASE_PROJECT_ID": "demo-finance",
+    "ALLOWED_IPS": "any",
+    "FIRESTORE_BASE": "http://127.0.0.1:8080",
+    "IDENTITY_BASE": "http://127.0.0.1:9099/identitytoolkit.googleapis.com",
+    "GOOGLE_AUTH_URL": "http://127.0.0.1:8790/auth",
+    "GOOGLE_TOKEN_URL": "http://127.0.0.1:8790/token",
+    "GOOGLE_USERINFO_URL": "http://127.0.0.1:8790/userinfo",
+    "GOOGLE_CLIENT_ID": "test-client",
+    "GOOGLE_CLIENT_SECRET": "test-secret",
+    "ALLOWED_EMAIL": "nic@example.com",
+    "FIREBASE_API_KEY": "fake-api-key",
+    "OWNER_UID": "owner1",
+    "BOT_EMAIL": "bot@example.com",
+    "BOT_PASSWORD": "test-password-123"
+  }
+}

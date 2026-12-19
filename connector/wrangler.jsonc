@@ -1,0 +1,25 @@
+// Cloudflare settings for the finance connector. See README.md for setup.
+{
+  "name": "finance-connector",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  // global_fetch_strictly_public: the Worker can only fetch public internet
+  // addresses (needed when checking Claude's published client document)
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "kv_namespaces": [
+    // Sign-in records (stored as hashes). Paste the ID from step 3 of README.md
+    { "binding": "OAUTH_KV", "id": "PASTE_YOUR_KV_ID_HERE" }
+  ],
+  "vars": {
+    // Your Worker's address, from step 4 of README.md (no slash at the end)
+    "PUBLIC_URL": "https://finance-connector.YOUR-SUBDOMAIN.workers.dev",
+    "FIREBASE_PROJECT_ID": "finance-app-2dc6f",
+    // Only Claude's servers may call the connector. Anthropic publishes this
+    // range; update it here if they ever change it.
+    "ALLOWED_IPS": "160.79.104.0/21"
+  },
+  // Secrets are set with `npx wrangler secret put NAME` (see README.md):
+  // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAIL, FIREBASE_API_KEY,
+  // OWNER_UID, BOT_EMAIL, BOT_PASSWORD
+  "observability": { "enabled": true }
+}

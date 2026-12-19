@@ -58,10 +58,19 @@ To check the rules (optional), open **Firestore > Rules > Rules Playground**, ti
 The rules already stop anyone seeing your data. Anyone else who signs in would only get their own empty space in your project. To block other accounts completely, change the `signedIn()` function in `firestore.rules` to list the accounts allowed to use the app (yours and anyone you share with):
 
 ```
-function signedIn() { return request.auth != null && request.auth.token.email in ["you@gmail.com", "her@gmail.com"]; }
+function signedIn() {
+  return request.auth != null && request.auth.token.firebase.sign_in_provider == 'google.com'
+    && request.auth.token.email in ["you@gmail.com", "her@gmail.com"];
+}
 ```
 
 then publish the rules again.
+
+## Claude connector (optional)
+
+A Claude scheduled task can add shifts, expenses and home loan rate changes, for example from your emails. Each one waits in the **From Claude** tab for you to approve. Claude can't see anything in the app. Setup is in `connector/README.md`.
+
+The rules changed in December 2026 for this. Publish `firestore.rules` again even if you don't set up the connector. They also make your finances need a Google sign-in.
 
 ## Updating the app later
 

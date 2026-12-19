@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261219-162013';
 // ================================================================
 // DATA MODEL
 // ================================================================
@@ -683,6 +683,13 @@ function normalizeAppData(rawData) {
         };
     });
 
+    // Claude connector: entries already approved (so none goes in twice),
+    // and home loan rate changes with the date each starts
+    normalized.claudeImported = Array.isArray(normalized.claudeImported)
+        ? normalized.claudeImported.filter(x => typeof x === 'string').slice(-300) : [];
+    normalized.loan.rateChanges = Array.isArray(normalized.loan.rateChanges)
+        ? normalized.loan.rateChanges.filter(r => r && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Number.isFinite(Number(r.rate)))
+            .map(r => ({ date: r.date, rate: Number(r.rate), lender: String(r.lender || '') })) : [];
     normalized.pendingShifts = {
         job1: Array.isArray(normalized.pendingShifts?.job1) ? normalized.pendingShifts.job1.filter(h => typeof h === 'number' && h > 0) : [],
         job2: Array.isArray(normalized.pendingShifts?.job2) ? normalized.pendingShifts.job2.filter(h => typeof h === 'number' && h > 0) : []

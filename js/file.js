@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261214-222401';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261219-162013';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -101,6 +101,39 @@ function makeFirestoreStore(uid, name = '') {
             await batch.commit();
             return members;
         },
+        // Claude connector (claude-connector.js): settings, waiting entries
+        // and the request log, all under connector/{uid}
+        watchConnector({ onConfig, onPending, onLog }) {
+            const ref = db.collection('connector').doc(uid);
+            const ms = t => (t && t.toMillis) ? t.toMillis() : 0;
+            const offs = [
+                ref.onSnapshot(s => onConfig(s.exists ? s.data() : null), e => console.warn('Connector settings stopped:', e)),
+                ref.collection('pending').where('status', '==', 'pending').onSnapshot(
+                    s => onPending(s.docs.map(d => ({ ...d.data(), id: d.id, at: ms(d.data().at) }))),
+                    e => console.warn('Connector entries stopped:', e)),
+                ref.collection('log').orderBy('at', 'desc').limit(100).onSnapshot(
+                    s => onLog(s.docs.map(d => ({ ...d.data(), id: d.id, at: ms(d.data().at) }))),
+                    e => console.warn('Connector log stopped:', e))
+            ];
+            return () => offs.forEach(off => off());
+        },
+        setConnector(fields) {
+            return db.collection('connector').doc(uid).set(fields, { merge: true });
+        },
+        decidePending(id, status) {
+            return db.collection('connector').doc(uid).collection('pending').doc(id)
+                .update({ status, decidedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        },
+        async oldConnectorDocs(sub, beforeMs) {
+            const snap = await db.collection('connector').doc(uid).collection(sub)
+                .where('at', '<', firebase.firestore.Timestamp.fromMillis(beforeMs)).limit(200).get();
+            return snap.docs.map(d => ({ id: d.id, status: d.data().status }));
+        },
+        async deleteConnectorDocs(sub, ids) {
+            const batch = db.batch();
+            ids.slice(0, 400).forEach(id => batch.delete(db.collection('connector').doc(uid).collection(sub).doc(id)));
+            await batch.commit();
+        },
         // Writes only if the stored rev is still expectRev (unless force)
         putYear(year, json, expectRev, force, meta = {}) {
             const ref = yearRef(year);
@@ -177,6 +210,7 @@ async function signOut() {
     markClean();
     stopSharedShopping();
     stopSharedCalendar();
+    stopConnector();
     shoppingState = null;
     memberMode = false;
     document.body?.classList.remove('member-mode');
@@ -226,6 +260,7 @@ async function openStartYear() {
             console.warn('Calendar load failed:', e);
             setStatus('Couldn\'t load the calendar: ' + e.message, 'error');
         }
+        try { startConnector(); } catch (e) { console.warn('Claude connector failed to start:', e); }
         if (!found) setStatus('No data yet - Import your file, or just start entering', '');
     } catch (e) {
         console.error('Load failed:', e);
@@ -439,6 +474,7 @@ function warnBeforeLeaving(e) {
 // Shopping tab, from the owner's shared document. No finances.
 async function enterMemberMode(share) {
     memberMode = true;
+    stopConnector();
     document.body?.classList.add('member-mode');
     appData = normalizeAppData(DEFAULT_DATA);
     markCleanAfterRender = true;

@@ -1,0 +1,22 @@
+{
+  "name": "finance-claude-connector",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node --test test/unit.test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-finance \"node --test --test-concurrency=1 test/rules.test.mjs\"",
+    "test:local": "firebase emulators:exec --only firestore,auth --project demo-finance \"node test/local.mjs\""
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.5.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "13.5.1",
+    "firebase-tools": "16.0.1",
+    "wrangler": "4.176.0"
+  }
+}
