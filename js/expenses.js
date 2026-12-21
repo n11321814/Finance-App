@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['expenses.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['expenses.js'] = '20261221-235539';
 // ================================================================
 // EXPENSES - Adding, editing, categories
 // ================================================================

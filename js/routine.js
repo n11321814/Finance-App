@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['routine.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['routine.js'] = '20261221-235539';
 // ================================================================
 // ROUTINE PAYMENTS - bills that repeat (insurance, rego, phone,
 // subscriptions), what each month is expected to cost, and spending

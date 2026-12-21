@@ -643,6 +643,12 @@ function thursdays(from, to) { const out = []; for (let d = new Date(from); d <=
 function sampleData() {
     return {
         financialYear: 2026,
+        // The calendar categories a calendar from before 21 Dec 2026 has stored
+        calendarGroups: [
+            { id: 'avanale', name: 'Avanale', colour: '#3b82f6' }, { id: 'cinema', name: 'Bayside Cinemas', colour: '#fb923c' },
+            { id: 'thiess', name: 'Thiess', colour: '#facc15' }, { id: 'personal', name: 'Personal', colour: '#a855f7' },
+            { id: 'travel', name: 'Travel', colour: '#22d3ee' }, { id: 'sleep', name: 'Sleep', colour: '#6366f1' }
+        ],
         income: thursdays(new Date(2026, 5, 18), new Date(2026, 9, 22)).map(w => ({
             week: 0, date: w, shifts: [{ job: 1, hours: 8, id: 'a' + w }, { job: 2, hours: 10, id: 'b' + w }]
         })),
@@ -2927,6 +2933,167 @@ module.exports.pending = Promise.all([module.exports.pending, partnerChecks]);
         ok(/Add your loan above/.test(app.els.loanLineGraph.innerHTML) && /Add your balance owing/.test(app.els.payoffSummary.innerHTML));
     });
 }
+
+
+// ---------- the real Firestore store, against a fake Firebase ----------
+// (the other tests use fakeCloud, so this checks the code that actually
+// talks to Firebase: every method is there and does what fakeCloud does)
+const realStoreChecks = (async () => {
+    const app = makeApp('2026-12-21T09:00:00+10:00');
+    app.run(`(() => {
+        const docs = new Map();   // 'users/u1/years/2026' -> data
+        const DELETE = { __delete: true };
+        const clean = d => JSON.parse(JSON.stringify(d));
+        const snap = (path, d) => ({ id: path.split('/').pop(), exists: d !== undefined, data: () => d === undefined ? undefined : clean(d) });
+        const ref = path => ({
+            path,
+            get: async () => snap(path, docs.get(path)),
+            set: async (data, opts = {}) => {
+                const base = opts.merge ? { ...(docs.get(path) || {}) } : {};
+                Object.entries(data).forEach(([k, v]) => { if (v === DELETE) delete base[k]; else base[k] = v; });
+                docs.set(path, base);
+            },
+            update: async (data) => {
+                if (!docs.has(path)) throw new Error('No document to update: ' + path);
+                const base = { ...docs.get(path) };
+                Object.entries(data).forEach(([k, v]) => { if (v === DELETE) delete base[k]; else base[k] = v; });
+                docs.set(path, base);
+            },
+            collection: name => coll(path + '/' + name)
+        });
+        const coll = (path, filters = []) => ({
+            doc: id => ref(path + '/' + id),
+            where: (f, op, v) => coll(path, [...filters, [f, v]]),
+            get: async () => ({ docs: [...docs.entries()]
+                .filter(([k]) => k.startsWith(path + '/') && !k.slice(path.length + 1).includes('/'))
+                .filter(([, d]) => filters.every(([f, v]) => d[f] === v))
+                .map(([k, d]) => snap(k, d)) })
+        });
+        const db = {
+            collection: name => coll(name),
+            runTransaction: async fn => fn({ get: r => r.get(), set: (r, d) => { r.set(d); } }),
+            batch: () => ({ delete() {}, commit: async () => {} })
+        };
+        const fs = () => db;
+        fs.FieldValue = { serverTimestamp: () => 'now', delete: () => DELETE };
+        fs.Timestamp = { fromMillis: ms => ms };
+        globalThis.firebase = { firestore: fs, auth: () => ({ currentUser: { email: 'Her@Gmail.com' } }) };
+        globalThis.__docs = docs;
+    })()`);
+    const r = {};
+    r.put1 = await app.run("makeFirestoreStore('u1', 'Nic').putYear(2026, '{\"a\":1}', 0, false, { closedOn: null })");
+    r.put2 = await app.run("makeFirestoreStore('u1', 'Nic').putYear(2026, '{\"a\":2}', 0, false)");
+    r.put3 = await app.run("makeFirestoreStore('u1', 'Nic').putYear(2026, '{\"a\":3}', 1, false)");
+    r.year = await app.run("makeFirestoreStore('u1', 'Nic').getYear(2026)");
+    r.rev = await app.run("makeFirestoreStore('u1', 'Nic').getYearRev(2026)");
+    r.list = await app.run("makeFirestoreStore('u1', 'Nic').listYears()");
+    await app.run("makeFirestoreStore('u1', 'Nic').setCurrentYear(2026)");
+    r.user = await app.run("makeFirestoreStore('u1', 'Nic').getUser()");
+    await app.run("makeFirestoreStore('u2', 'Sarah').linkPartner('u1', 'Nic')");
+    r.found = await app.run("makeFirestoreStore('u1', 'Nic').findPartners()");
+    r.herPut = await app.run("makeFirestoreStore('u1', 'Nic').forUser('u2').putYear(2026, '{\"hers\":1}', 0, false)");
+    await app.run("makeFirestoreStore('u1', 'Nic').forUser('u2').setCurrentYear(2030)");
+    r.herUser = await app.run("makeFirestoreStore('u2', 'Sarah').getUser()");
+    await app.run("makeFirestoreStore('u2', 'Sarah').unlinkPartner()");
+    r.unlinked = await app.run("makeFirestoreStore('u2', 'Sarah').getUser()");
+    // Every method the tests' fake store has, the real one has too
+    const fakeMethods = Object.keys(fakeCloud('x', 'x', fakeSharedBackend())).filter(k => typeof fakeCloud('x', 'x', fakeSharedBackend())[k] === 'function' && k !== 'otherDeviceSaves');   // otherDeviceSaves is a test helper
+    r.missing = app.run(`(() => { const real = makeFirestoreStore('u1', 'Nic'); const her = real.forUser('u2');
+        return { own: ${JSON.stringify(fakeMethods)}.filter(k => typeof real[k] !== 'function'),
+                 her: ['getUser', 'setCurrentYear', 'listYears', 'getYear', 'getYearRev', 'putYear'].filter(k => typeof her[k] !== 'function') }; })()`);
+    test('Real store: saves a year, with the rev check', () => {
+        ok(r.put1.ok && r.put1.rev === 1, JSON.stringify(r.put1));
+        ok(r.put2.conflict && r.put2.rev === 1, 'stale rev refused');
+        ok(r.put3.ok && r.put3.rev === 2);
+        eq(r.year.json, '{"a":3}'); eq(r.rev, 2);
+        eq(JSON.stringify(r.list), '[{"year":2026,"closedOn":null}]');
+        eq(r.user.currentYear, 2026);
+    });
+    test('Real store: partner link, find, and saving to her years', () => {
+        eq(JSON.stringify(r.found), '[{"uid":"u2","name":"Sarah","email":"her@gmail.com"}]');
+        ok(r.herPut.ok, 'saved to hers');
+        eq(app.run("__docs.get('users/u2/years/2026').json"), '{"hers":1}');
+        ok(!r.herUser.currentYear, 'her last-open year is hers to set');
+        ok(!('partnerOwner' in r.unlinked), 'unlinked');
+    });
+    test('Real store: has every method the app uses', () => {
+        eq(JSON.stringify(r.missing), '{"own":[],"her":[]}');
+    });
+})();
+module.exports.pending = Promise.all([module.exports.pending, realStoreChecks]);
+
+
+// ---------- View as a new user ----------
+const newUserChecks = (async () => {
+    const backend = fakeSharedBackend();
+    const app = makeApp('2026-12-21T09:00:00+10:00');
+    const cloud = fakeCloud('nic-uid', 'Nic', backend);
+    cloud.user = { currentYear: 2026 };
+    cloud.years[2026] = { json: JSON.stringify(sampleData()), rev: 1, closedOn: null };
+    app.ctx.__cloud = cloud;
+    await app.run("cloudStore = __cloud; signedInUser = { uid: 'nic-uid', email: 'nic@gmail.com', name: 'Nic' }; openStartYear()");
+    app.els.shareEmail = { value: 'her@gmail.com' };
+    await app.run('shareShoppingWith()');
+    app.run("getShopping().list = [{ id: 'm1', name: 'Milk', qty: 1, done: false }]; calData().events.push({ id: 'ev1', date: '2026-12-22', startTime: '09:00', endTime: '10:00', title: 'Dentist', group: 'personal', createdBy: 'nic-uid' })");
+    await app.run('saveSharedShopping()'); await app.run('saveSharedCalendar()');
+    app.run("updateBudget('Food', '600')");   // not saved yet
+    const before = { writes: cloud.writes, shared: JSON.stringify(backend.docs['nic-uid']), members: JSON.stringify(backend.members) };
+
+    await app.run('toggleNewUserView()');
+    await new Promise(r => setTimeout(r, 10));
+    const inView = app.run(`({ sandbox: !!cloudStore.sandbox, jobs: getJobs().length, expenses: appData.expenses.length, income: getTotalIncome(),
+        budgets: JSON.stringify(appData.budgets), groups: calGroups().map(g => g.name).join(), events: calData().events.length,
+        shopping: (getShopping().list || []).length, members: shopSync.members.length, connector: connector.config, partnerView: canViewPartnerData() })`);
+    test('New user view: starts from nothing', () => {
+        ok(inView.sandbox, 'pretend database');
+        eq(inView.jobs, 0); eq(inView.expenses, 0); eq(inView.income, 0); eq(inView.budgets, '{}');
+        eq(inView.groups, 'Work,Personal,Travel,Sleep', 'neutral calendar categories');
+        eq(inView.events, 0, 'empty calendar'); eq(inView.shopping, 0, 'empty shopping'); eq(inView.members, 0, 'shared with nobody');
+        eq(inView.connector, null, 'From Claude not set up');
+        ok(!inView.partnerView, 'no View as partner from here');
+    });
+    test('New user view: your unsaved change was saved first', () => eq(JSON.parse(cloud.years[2026].json).budgets.Food, 600));
+    const savedBefore = { writes: cloud.writes, year: cloud.years[2026].json };
+    // Try things a new user would
+    app.el('newJobName').value = 'Café';
+    app.run("addJob(); appData.expenses.push({ date: '2026-12-21', category: 'Food', description: 'Test', amount: 5, deductible: false, excludeFromTotals: false, split: false, myShare: null }); updateUI()");
+    await app.run('saveData()');
+    app.els.shareEmail = { value: 'someone@gmail.com' };
+    await app.run('shareShoppingWith()');
+    app.run("calData().events.push({ id: 'ev2', date: '2026-12-23', startTime: '09:00', endTime: '10:00', title: 'Sandbox', group: 'work', createdBy: 'nic-uid' })");
+    await app.run('saveSharedCalendar()');
+    test('New user view: nothing reaches your real account', () => {
+        eq(cloud.writes, savedBefore.writes, 'no year saves');
+        eq(cloud.years[2026].json, savedBefore.year);
+        eq(JSON.stringify(backend.docs['nic-uid'].members), '["her@gmail.com"]', 'your sharing untouched');
+        ok(!/Sandbox|someone@gmail/.test(JSON.stringify(backend.docs['nic-uid'])), 'calendar and shopping untouched');
+    });
+
+    await app.run('toggleNewUserView()');
+    await new Promise(r => setTimeout(r, 10));
+    test('New user view: stopping brings all of yours back', () => {
+        ok(app.run('!newUserView && !cloudStore.sandbox'));
+        eq(app.run('getJobs().length'), 3);
+        eq(app.run('appData.budgets.Food'), 600);
+        ok(!app.run("appData.expenses.some(e => e.description === 'Test')"));
+        eq(app.run('JSON.stringify(shopSync.members)'), '["her@gmail.com"]');
+        ok(app.run("calData().events.some(e => e.id === 'ev1') && !calData().events.some(e => e.id === 'ev2')"), 'your calendar');
+        ok(app.run("(getShopping().list || []).some(i => i.name === 'Milk')"), 'your shopping');
+        eq(app.run('calGroups()[0].name'), 'Avanale', 'your calendar categories');
+        ok(!app.run('hasUnsavedChanges()'));
+    });
+    test('New user: Living in Home Cost counts from the start of the year, yours keeps 16 Nov', () => {
+        eq(app.run("normalizeAppData({}).livingInHomeSince"), '');
+        eq(app.run("normalizeAppData({ expenses: [{ date: '2026-11-20', amount: 5 }] }).livingInHomeSince"), '2026-11-16');
+        eq(app.run("normalizeAppData({ expenses: [], livingInHomeSince: '2027-01-04' }).livingInHomeSince"), '2027-01-04');
+    });
+    test('Calendar categories: a new calendar starts neutral, an old one with entries keeps its own', () => {
+        eq(app.run("normalizeCalendarGroups(undefined).map(g => g.id).join()"), 'work,personal,travel,sleep');
+        eq(app.run("normalizeCalendarGroups(undefined, [{ id: 'x' }]).map(g => g.id).join()"), 'avanale,cinema,thiess,personal,travel,sleep');
+    });
+    app.run('stopSharedShopping(); stopSharedCalendar(); stopConnector()');
+})();
+module.exports.pending = Promise.all([module.exports.pending, newUserChecks]);
 
 // ---------- report ----------
 splitPartnerTests();

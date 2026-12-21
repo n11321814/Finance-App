@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261221-235539';
 // ================================================================
 // DATA MODEL
 // ================================================================
@@ -115,8 +115,8 @@ const DEFAULT_DATA = {
     // What your partner pays you towards food, power, water and internet.
     // Taken off your costs, never counted as taxable income.
     partnerPayments: [],
-    // Living in Home Cost counts from this date (a Monday)
-    livingInHomeSince: '2026-11-16',
+    // Living in Home Cost counts from this date (blank: the start of the FY)
+    livingInHomeSince: '',
     categories: DEFAULT_CATEGORIES,
     // Monthly budget per category, set on the Expenses page (none to start)
     budgets: {},
@@ -231,9 +231,17 @@ function sumExpensesByCategory(expenses) {
     return totals;
 }
 
-// Calendar colour groups. Travel and Sleep always exist so travel time
-// and sleep can be counted in the time summary.
+// Calendar colour groups a new calendar starts with. Travel and Sleep
+// always exist so travel time and sleep can be counted in the time summary.
 const DEFAULT_CALENDAR_GROUPS = [
+    { id: 'work', name: 'Work', colour: '#3b82f6' },
+    { id: 'personal', name: 'Personal', colour: '#a855f7' },
+    { id: 'travel', name: 'Travel', colour: '#22d3ee' },
+    { id: 'sleep', name: 'Sleep', colour: '#6366f1' }
+];
+// What every calendar started with before that. A calendar that already
+// has entries but no stored groups keeps these, so its colours stay.
+const LEGACY_CALENDAR_GROUPS = [
     { id: 'avanale', name: 'Avanale', colour: '#3b82f6' },
     { id: 'cinema', name: 'Bayside Cinemas', colour: '#fb923c' },
     { id: 'thiess', name: 'Thiess', colour: '#facc15' },
@@ -242,8 +250,8 @@ const DEFAULT_CALENDAR_GROUPS = [
     { id: 'sleep', name: 'Sleep', colour: '#6366f1' }
 ];
 
-function normalizeCalendarGroups(groups) {
-    if (!Array.isArray(groups)) return DEFAULT_CALENDAR_GROUPS.map(g => ({ ...g }));
+function normalizeCalendarGroups(groups, events = []) {
+    if (!Array.isArray(groups)) return ((events && events.length) ? LEGACY_CALENDAR_GROUPS : DEFAULT_CALENDAR_GROUPS).map(g => ({ ...g }));
     const out = groups.filter(g => g && g.id).map(g => ({
         id: String(g.id), name: String(g.name || 'Group'), colour: /^#[0-9a-f]{6}$/i.test(g.colour || '') ? g.colour : '#00d9a3'
     }));
@@ -643,7 +651,12 @@ function normalizeAppData(rawData) {
     normalized.partnerPayments = (normalized.partnerPayments || [])
         .filter(p => p && p.date)
         .map(p => ({ id: p.id || genId(), date: String(p.date), amount: toNumber(p.amount) }));
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized.livingInHomeSince || '')) normalized.livingInHomeSince = DEFAULT_DATA.livingInHomeSince;
+    // Files from before this setting could be blank counted from 16 Nov 2026
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized.livingInHomeSince || '')) {
+        const r = rawData || {};
+        const hadData = (Array.isArray(r.income) && r.income.length) || (Array.isArray(r.expenses) && r.expenses.length);
+        normalized.livingInHomeSince = hadData && !('livingInHomeSince' in r) ? '2026-11-16' : '';
+    }
 
     normalized.assets = (normalized.assets || []).map(a => ({
         ...a,
@@ -674,7 +687,7 @@ function normalizeAppData(rawData) {
     Object.keys(normalized.budgets || {}).forEach(cat => { normalized.budgets[cat] = toNumber(normalized.budgets[cat]); });
 
     normalized.events = (normalized.events || []).map(normalizeCalendarEvent);
-    normalized.calendarGroups = normalizeCalendarGroups(normalized.calendarGroups);
+    normalized.calendarGroups = normalizeCalendarGroups(normalized.calendarGroups, normalized.events);
     if (normalized.tabLayout) normalized.tabLayout = normalizeTabLayout(normalized.tabLayout);
     // Older 'in bed by / wake up' settings stay as they are until moved to the shared calendar
     if (normalized.calSleep) normalized.calSleep = normalizeSleepState(normalized.calSleep);

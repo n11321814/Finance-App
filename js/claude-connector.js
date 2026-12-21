@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261221-235539';
 // ================================================================
 // FROM CLAUDE - entries a Claude scheduled task sent through the
 // connector (see connector/README.md). They wait in your Firebase under

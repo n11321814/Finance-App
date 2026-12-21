@@ -2603,3 +2603,10 @@ body.nav-collapsed .tab .tab-badge { position: absolute; top: 2px; right: 4px; m
 }
 /* Graph labels stay readable over the lines */
 #loanLineGraph svg text.data-label, #loanLineGraph svg text.current-label { paint-order: stroke; stroke: var(--bg-card); stroke-width: 4px; stroke-linejoin: round; }
+
+/* View as new user (file.js): the button, and its bar in purple (pink is your partner's) */
+.preview-btn.new-user-btn { display: flex; }
+body.member-mode .preview-btn.new-user-btn { display: none; }
+@media (max-width: 860px) { .preview-btn.new-user-btn { width: auto; margin: 0; } }
+.preview-bar.new-user-bar { background: var(--signal-purple, #a78bfa); color: #0b0b0b; }
+body.new-user-view .preview-btn.new-user-btn { border-color: var(--signal-purple, #a78bfa); color: var(--signal-purple, #a78bfa); }

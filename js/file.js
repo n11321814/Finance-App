@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261221-235539';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -55,6 +55,20 @@ function makeYearStore(db, uid, { ownUser = true } = {}) {
             const snap = await yearRef(year).get();
             return snap.exists ? (snap.data().rev || 0) : 0;
         },
+        // Writes only if the stored rev is still expectRev (unless force)
+        putYear(year, json, expectRev, force, meta = {}) {
+            const ref = yearRef(year);
+            return db.runTransaction(async tx => {
+                const snap = await tx.get(ref);
+                const rev = snap.exists ? (snap.data().rev || 0) : 0;
+                if (!force && rev !== expectRev) return { conflict: true, rev };
+                tx.set(ref, {
+                    json, rev: rev + 1, closedOn: meta.closedOn || null,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                return { ok: true, rev: rev + 1 };
+            });
+        }
     };
 }
 
@@ -162,20 +176,6 @@ function makeFirestoreStore(uid, name = '') {
             const batch = db.batch();
             ids.slice(0, 400).forEach(id => batch.delete(db.collection('connector').doc(uid).collection(sub).doc(id)));
             await batch.commit();
-        },
-        // Writes only if the stored rev is still expectRev (unless force)
-        putYear(year, json, expectRev, force, meta = {}) {
-            const ref = yearRef(year);
-            return db.runTransaction(async tx => {
-                const snap = await tx.get(ref);
-                const rev = snap.exists ? (snap.data().rev || 0) : 0;
-                if (!force && rev !== expectRev) return { conflict: true, rev };
-                tx.set(ref, {
-                    json, rev: rev + 1, closedOn: meta.closedOn || null,
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-                });
-                return { ok: true, rev: rev + 1 };
-            });
         }
     };
 }
@@ -237,6 +237,7 @@ async function signIn() {
 }
 
 async function signOut() {
+    if (newUserView) await stopNewUserView();
     if (typeof calPreviewAs !== 'undefined' && calPreviewAs) await calTogglePreview();
     if (shoppingHasUnsaved()) await saveSharedShopping();
     if (calendarHasUnsaved()) await saveSharedCalendar();
@@ -564,7 +565,7 @@ let partnerView = null;       // { uid, name, stash } while her data is on scree
 let partnerViewBusy = false;  // switching between yours and hers
 
 function canViewPartnerData() {
-    return !!(cloudStore && cloudStore.findPartners && cloudStore.forUser && !memberMode);
+    return !!(cloudStore && cloudStore.findPartners && cloudStore.forUser && !memberMode && !newUserView);
 }
 
 async function startPartnerView(partner) {
@@ -628,6 +629,154 @@ function restoreOwnData() {
     otherYears = st.otherYears || {};
     otherYearsStamp++;
     renderYearPicker();
+}
+
+
+// ================================================================
+// VIEW AS A NEW USER - the app as someone signing in for the first time
+// sees it: no jobs, no figures, empty Shopping and Calendar, From Claude
+// not set up. Try anything: it all goes to a pretend database that's
+// thrown away when you stop. Your real account is put aside meanwhile
+// (unsaved changes are saved first) and reloads when you stop.
+// ================================================================
+let newUserView = null;   // { stash } while viewing as a new user
+
+// A database that only lives in memory, with every method the app uses
+function makeSandboxStore() {
+    const years = {}, shared = {};
+    let user = null, connectorCfg = null;
+    const putYear = async (year, json, expectRev, force, meta = {}) => {
+        const rev = years[year]?.rev || 0;
+        if (!force && rev !== expectRev) return { conflict: true, rev };
+        years[year] = { json, rev: rev + 1, closedOn: meta.closedOn || null };
+        return { ok: true, rev: rev + 1 };
+    };
+    return {
+        sandbox: true,
+        async getUser() { return user; },
+        async setCurrentYear(year) { user = { ...(user || {}), currentYear: year }; },
+        async listYears() { return Object.keys(years).map(y => ({ year: Number(y), closedOn: years[y].closedOn })); },
+        async getYear(year) { return years[year] ? { json: years[year].json, rev: years[year].rev } : null; },
+        async getYearRev(year) { return years[year]?.rev || 0; },
+        putYear,
+        forUser() { return this; },
+        async linkPartner() {}, async unlinkPartner() {}, async findPartners() { return []; },
+        async getMembership() { return null; },
+        async getShared(owner) { return shared[owner] ? { ...shared[owner] } : null; },
+        async putShared(owner, json, expectRev, force, meta = {}) {
+            const d = shared[owner] = shared[owner] || { members: [], rev: 0, calJson: null, calRev: 0 };
+            if (!force && d.rev !== expectRev) return { conflict: true, rev: d.rev };
+            Object.assign(d, { json, rev: d.rev + 1, ownerName: meta.ownerName || d.ownerName || '' });
+            return { ok: true, rev: d.rev };
+        },
+        async putSharedCalendar(owner, calJson, expectRev, force) {
+            const d = shared[owner] = shared[owner] || { members: [], rev: 0, json: '{}', calJson: null, calRev: 0 };
+            if (!force && (d.calRev || 0) !== expectRev) return { conflict: true, rev: d.calRev || 0 };
+            Object.assign(d, { calJson, calRev: (d.calRev || 0) + 1 });
+            return { ok: true, rev: d.calRev };
+        },
+        async setShoppingMembers(members) {
+            const owner = Object.keys(shared)[0];
+            if (owner) shared[owner].members = [...members];
+            return [...members];
+        },
+        watchShared() { return () => {}; },
+        watchConnector(h) {
+            setTimeout(() => { h.onConfig && h.onConfig(connectorCfg); h.onPending && h.onPending([]); h.onLog && h.onLog([]); }, 0);
+            return () => {};
+        },
+        async setConnector(fields) { connectorCfg = { ...(connectorCfg || {}), ...fields }; },
+        async decidePending() {}, async oldConnectorDocs() { return []; }, async deleteConnectorDocs() {}
+    };
+}
+
+function canViewAsNewUser() {
+    return !!(cloudStore && !memberMode && !partnerView && !newUserView && !(typeof calPreviewAs !== 'undefined' && calPreviewAs));
+}
+
+async function toggleNewUserView() {
+    if (partnerViewBusy) return;
+    if (newUserView) return stopNewUserView();
+    if (typeof calPreviewAs !== 'undefined' && calPreviewAs) await calTogglePreview();
+    if (!canViewAsNewUser()) return;
+    partnerViewBusy = true;
+    try {
+        // Save yours first
+        if (hasUnsavedChanges()) await saveData();
+        if (shoppingHasUnsaved()) await saveSharedShopping();
+        if (calendarHasUnsaved()) await saveSharedCalendar();
+        clearTimeout(autosaveTimer);
+        stopConnector(); stopSharedShopping(); stopSharedCalendar();
+        newUserView = { stash: { cloudStore, yearStore, appData, currentYear, lastKnownRev, lastSavedJson, lastSeenJson, otherYears, legacyShopping, shoppingState } };
+        cloudStore = makeSandboxStore();
+        yearStore = null;
+        legacyShopping = null;
+        shoppingState = null;
+        otherYears = {}; otherYearsStamp++;
+        appData = normalizeAppData({});
+        document.body?.classList.add('new-user-view');
+        renderNewUserBar();
+        await openStartYear();
+        setStatus('Viewing as a new user. Nothing here is saved.', '');
+    } catch (e) {
+        console.error('New user view failed:', e);
+        partnerViewBusy = false;
+        await stopNewUserView();
+        setStatus('Couldn\'t open the new user view: ' + e.message, 'error');
+    } finally {
+        partnerViewBusy = false;
+    }
+}
+
+async function stopNewUserView() {
+    if (!newUserView) return;
+    partnerViewBusy = true;
+    try {
+        clearTimeout(autosaveTimer);
+        stopConnector(); stopSharedShopping(); stopSharedCalendar();
+        const st = newUserView.stash;
+        newUserView = null;
+        cloudStore = st.cloudStore;
+        yearStore = st.yearStore;
+        appData = st.appData;
+        currentYear = st.currentYear;
+        lastKnownRev = st.lastKnownRev;
+        lastSavedJson = st.lastSavedJson;
+        lastSeenJson = st.lastSeenJson;
+        legacyShopping = st.legacyShopping;
+        shoppingState = st.shoppingState;
+        markCleanAfterRender = false;
+        otherYears = st.otherYears || {}; otherYearsStamp++;
+        document.body?.classList.remove('new-user-view');
+        renderNewUserBar();
+        // Your Shopping, Calendar and Claude connector, fresh from the database
+        const uid = signedInUser?.uid || 'me';
+        try { await startSharedShopping(uid, { ownerName: signedInUser?.name || signedInUser?.email || '', legacyShopping }); }
+        catch (e) { console.warn('Shopping load failed:', e); setStatus('Couldn\'t load Shopping: ' + e.message, 'error'); }
+        try { await startSharedCalendar(uid); }
+        catch (e) { console.warn('Calendar load failed:', e); setStatus('Couldn\'t load the calendar: ' + e.message, 'error'); }
+        try { startConnector(); } catch (e) { console.warn('Claude connector failed to start:', e); }
+        renderYearPicker();
+        updateUI();
+        setStatus('Back to your own data', 'success');
+    } finally {
+        partnerViewBusy = false;
+    }
+}
+
+function renderNewUserBar() {
+    if (typeof document === 'undefined' || !document.body || !document.createElement) return;
+    const btnLabel = document.querySelector?.('#newUserBtn .preview-btn-label');
+    if (btnLabel) btnLabel.textContent = newUserView ? 'Stop new user view' : 'View as new user';
+    let bar = document.getElementById('newUserBar');
+    if (!newUserView) { if (bar && bar.remove) bar.remove(); return; }
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'newUserBar';
+        bar.className = 'preview-bar new-user-bar';
+        document.body.prepend(bar);
+    }
+    bar.innerHTML = 'Viewing as a new user signing in for the first time. Try anything: nothing here is saved. <button onclick="toggleNewUserView()">Stop</button>';
 }
 
 // ================================================================

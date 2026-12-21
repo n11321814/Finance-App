@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shared-calendar.js'] = '20261221-235539';
 // ================================================================
 // SHARED CALENDAR - the calendar lives in the same shared document as
 // Shopping (shared/{owner uid}), in its own fields:
@@ -52,7 +52,7 @@ function normalizeCalendarEvent(e) {
 function normalizeCalendarState(s) {
     return {
         events: (s?.events || []).map(normalizeCalendarEvent),
-        groups: normalizeCalendarGroups(s?.groups),
+        groups: normalizeCalendarGroups(s?.groups, s?.events),
         sleep: normalizeSleepState(s?.sleep)
     };
 }

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261221-235539';
 // ================================================================
 // CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)
@@ -56,7 +56,7 @@ const calLocal = {
     get events() { return appData.events || (appData.events = []); },
     set events(v) { appData.events = v; },
     get groups() {
-        if (!Array.isArray(appData.calendarGroups)) appData.calendarGroups = normalizeCalendarGroups(null);
+        if (!Array.isArray(appData.calendarGroups)) appData.calendarGroups = normalizeCalendarGroups(null, appData.events);
         return appData.calendarGroups;
     },
     set groups(v) { appData.calendarGroups = v; },
@@ -286,7 +286,7 @@ function calViewDay(date = new Date()) {
 
 function calGroups() {
     const d = calData();
-    if (!Array.isArray(d.groups)) d.groups = normalizeCalendarGroups(null);
+    if (!Array.isArray(d.groups)) d.groups = normalizeCalendarGroups(null, d.events);
     return d.groups;
 }
 

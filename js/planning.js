@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['planning.js'] = '20261221-212507';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['planning.js'] = '20261221-235539';
 // ================================================================
 // PLANNING - when you can afford big purchases, and roughly how much a
 // bank would lend you. Everything is worked out from data the app
