@@ -1597,7 +1597,7 @@ body.privacy :is(
     #avgWeeklyIncome, #weeklyDisposable, #projectedIncome, #netWorth,
     #cashFlowProjection, #actualSnapshot,
     #incomeList, #incomeSummary,
-    #rateJob1, #rateJob2, #phRateJob2, #rateJob3,
+    .job-card .rate-input[type="number"],
     #loanInitial, #loanCurrentBalance, #offsetBalance, #loanDetails, #payoffSummary, #loanLineGraph,
     #assetValue, #liabilityValue, #assetList, #liabilityList, #totalAssets, #totalLiabilities, #netWorthSummary,
     .private
@@ -1849,16 +1849,22 @@ body.privacy :is(
    ================================================================ */
 .share-card { max-width: 640px; }
 .share-note { font-size: 11px; color: var(--text-muted); text-align: center; margin: 4px 0 20px; }
-/* Someone you've shared with sees only the Shopping tab */
-body.member-mode .tabs .tab:not([data-tab="shopping"]):not([data-tab="calendar"]),
-body.member-mode .stats-grid,
-body.member-mode .stats-toggle,
-body.member-mode #privacyBtn,
-body.member-mode .topbar-right .btn,
-body.member-mode #yearPicker,
-body.member-mode .footer-label,
-body.member-mode .footer-actions { display: none !important; }
-body.member-mode .tab-content:not(#tab-shopping):not(#tab-calendar) { display: none !important; }
+/* Your partner (and View as partner): her own pages, without Home,
+   Home Loans or From Claude */
+body.member-mode .tabs .tab:is([data-tab="home"], [data-tab="rates"], [data-tab="claude"]) { display: none !important; }
+body.member-mode .tab-content:is(#tab-home, #tab-rates, #tab-claude) { display: none !important; }
+/* View as before she's opened the app: only Shopping and Calendar */
+body.partner-pages-off .tabs .tab:not([data-tab="shopping"]):not([data-tab="calendar"]),
+body.partner-pages-off .stats-grid,
+body.partner-pages-off .stats-toggle,
+body.partner-pages-off #privacyBtn,
+body.partner-pages-off .topbar-right .btn,
+body.partner-pages-off #yearPicker,
+body.partner-pages-off .footer-label,
+body.partner-pages-off .footer-actions { display: none !important; }
+body.partner-pages-off .tab-content:not(#tab-shopping):not(#tab-calendar) { display: none !important; }
+body.partner-loading .tab-content:not(#tab-shopping):not(#tab-calendar) { visibility: hidden; }
+.partner-note { display: block; font-size: 10px; color: var(--ink-4); margin-top: 2px; }
 
 /* ================================================================
    SHOPPING - step by step (Nov 2026 redesign)
@@ -2508,3 +2514,92 @@ body.nav-collapsed .tab .tab-badge { position: absolute; top: 2px; right: 4px; m
 .cc-shift_change .cc-kind { border-color: var(--signal-blue); color: var(--blue-light); }
 .cc-event .cc-kind { border-color: var(--signal-amber); color: var(--signal-amber); }
 .cc-sleep .cc-kind { border-color: #6366f1; color: #a5b4fc; }
+
+/* ================================================================
+   ROUTINE PAYMENTS (routine.js)
+   ================================================================ */
+.rt-section { margin-bottom: 12px; }
+.rt-head { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--mint); margin-bottom: 6px; font-weight: 700; }
+.rt-due-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 4px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; }
+.rt-name { font-weight: 600; color: var(--ink); }
+.rt-muted { color: var(--ink-3); font-size: 12px; }
+.rt-found { color: var(--signal-blue); font-size: 12px; flex: 1 1 200px; }
+.rt-amt { color: var(--ink-3); margin-left: auto; }
+.rt-amt input { width: 90px; text-align: right; }
+.rt-table td, .rt-table th { white-space: nowrap; }
+.rt-in { padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font-size: 13px; }
+.rt-in-name { width: 150px; }
+.rt-in-num { width: 90px; text-align: right; }
+.rt-total { text-align: right; margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--ink); }
+.rt-bills { white-space: normal !important; max-width: 420px; font-size: 12px; }
+.rt-fy-row td { color: var(--signal-purple); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; text-align: left !important; padding-top: 10px; }
+@media (max-width: 600px) {
+    .rt-amt { margin-left: 0; }
+    .rt-bills { max-width: 200px; }
+}
+.calendar-header-cell .cal-bill { position: absolute; top: 3px; right: 4px; min-width: 15px; padding: 0 4px; border-radius: 8px;
+    background: var(--signal-amber); color: #000; font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0; line-height: 14px; cursor: default; }
+.calendar-header-cell .cal-bill.paid { background: var(--line-strong); color: var(--ink-2); }
+/* Your own get-up and bedtime bars sit in front of events, even a hovered
+   or selected one, so they can be dragged without moving the event first.
+   Bars you can't drag (your partner's) stay behind. A dragged event (20)
+   still goes over them. */
+.calendar-day-col .sleep-bar:not(.fixed) { z-index: 7; }
+/* Expense date, editable in place */
+.list-item .expense-date-input { width: 112px; padding: 2px 4px; font-family: var(--mono); font-size: 11px; color: var(--ink-3);
+    background: transparent; border: 1px solid transparent; border-radius: 4px; }
+.list-item .expense-date-input:hover, .list-item .expense-date-input:focus { border-color: var(--line); background: var(--surface-2); color: var(--ink); }
+
+/* Jobs & Pay cards (income.js renderRates) */
+.job-card { border-top: 3px solid var(--job); }
+.job-card-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.job-card-head .job-name-input { flex: 1; min-width: 0; font-weight: 700; color: var(--ink); font-size: 14px; background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; }
+.job-card-head .job-name-input:hover, .job-card-head .job-name-input:focus { border-color: var(--line); background: var(--surface-2); }
+.job-colour-select { width: auto; padding: 2px 4px; font-size: 11px; background: var(--surface-2); color: var(--job); border: 1px solid var(--line); border-radius: 4px; }
+.job-ph-toggle { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.job-add-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; align-content: flex-start; border-style: dashed; }
+.job-add-card .inline-edit { flex: 1; min-width: 120px; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.job-card select.rate-input { width: auto; min-width: 128px; }
+
+/* ================================================================
+   HOME LOAN (loan.js): your loan (set once), now, payoff, graph
+   ================================================================ */
+.loan-group { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--mint); font-weight: 700; }
+.loan-setup { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 14px; background: var(--surface-2); }
+.loan-setup summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.loan-setup summary::-webkit-details-marker { display: none; }
+.loan-setup-summary { flex: 1; font-size: 13px; color: var(--ink); min-width: 180px; }
+.loan-edit { font-size: 11px; color: var(--c-cyan, #22d3ee); text-decoration: underline; }
+.loan-setup[open] .loan-edit { display: none; }
+.loan-setup .loan-fields { margin: 12px 0 2px; }
+.loan-now-head { display: block; margin-bottom: 8px; }
+.loan-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.loan-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-muted); min-width: 0; }
+.loan-field > input, .loan-input { height: 36px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-size: 14px; }
+.loan-field > input { padding: 0 8px; margin: 0; width: 100%; box-sizing: border-box; }
+.loan-input { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
+.loan-input i { font-style: normal; font-family: var(--mono); font-size: 12px; color: var(--ink-4); }
+.loan-input input { flex: 1; min-width: 0; width: 100%; border: none; background: transparent; color: inherit; font-size: 14px; padding: 0; margin: 0; height: 100%; outline: none; }
+.loan-input:focus-within, .loan-field > input:focus { border-color: var(--mint); }
+.loan-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 0; }
+.loan-muted { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.payoff-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.payoff-col { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--surface-2); }
+.payoff-col-title { font-weight: 700; color: var(--ink); margin-bottom: 8px; font-size: 13px; }
+.payoff-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13px; color: var(--text-secondary); }
+.payoff-row > span:last-child { color: var(--ink); font-family: var(--mono); text-align: right; }
+.payoff-row.good > span:last-child { color: var(--green); }
+.payoff-none .loan-muted { line-height: 1.5; }
+.loan-graph-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; font-size: 13px; }
+.loan-legend { display: flex; gap: 14px; font-size: 11px; color: var(--text-muted); align-items: center; }
+.loan-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.loan-legend i { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid; }
+.loan-legend .lg-solid { border-top: none; height: 3px; border-radius: 2px; }
+.loan-legend .lg-dash { border-top: 1.5px dashed var(--ink-4); }
+@media (max-width: 600px) {
+    .loan-fields { grid-template-columns: 1fr 1fr; }
+    .payoff-cols { grid-template-columns: 1fr; }
+}
+/* Graph labels stay readable over the lines */
+#loanLineGraph svg text.data-label, #loanLineGraph svg text.current-label { paint-order: stroke; stroke: var(--bg-card); stroke-width: 4px; stroke-linejoin: round; }

@@ -15,7 +15,7 @@ const path = require('path');
 const vm = require('vm');
 
 const JS_DIR = path.join(__dirname, '..', 'js');
-const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js',
+const MODULES = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'routine.js', 'budgets.js', 'loan.js',
     'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'shared-calendar.js', 'lists.js', 'shopping-data.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'claude-connector.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js'];
 
 // Data as the app would store it (normalised), for seeding the fake database
@@ -159,10 +159,11 @@ function payRiseTests() {
         app.run('addPayRise(2)');
         eq(app.run('appData.payRises.length'), 1);
         eq(weekPay('2026-10-15', 2), 280);
-        eq(Number(app.el('rateJob2').value), 28, 'new rate in the main box');
-        eq(Number(app.el('phRateJob2').value), 56);
+        const cards = app.els.rateCards.innerHTML;
+        ok(/id="rateJob2" type="number" step="0.01" value="28"/.test(cards), 'new rate in the main box');
+        ok(/id="phRateJob2" type="number" step="0.01" value="56"/.test(cards), 'new PH rate');
         ok(/Until 14 Oct 2026/.test(app.el('payRisesJob2').innerHTML) && /\$25\.00/.test(app.el('payRisesJob2').innerHTML), 'old rate filed');
-        ok(/Since 15 Oct 2026/.test(app.el('rateSinceJob2').innerHTML));
+        ok(/id="rateSinceJob2">Since 15 Oct 2026/.test(cards));
         app.run("setCurrentRate(2, 'rate', '28.5')");
         eq(app.run('appData.payRises[0].rate'), 28.5, 'main box edits the rise');
         eq(app.run('appData.rates.job2'), 25, 'old rate kept');
@@ -699,9 +700,16 @@ function ok(cond, msg) { if (!cond) throw new Error(msg || 'condition false'); }
         eq(app.run("toLocalISODate(getPayDate(1, '2026-10-08'))"), '2026-10-14');
     });
     test('Thiess is paid on the Wednesday its week ends, like the others', () => {
-        app.run("appData.jobSettings.job3 = { ...appData.jobSettings.job3, payFrequency: 'fortnightly', payAnchor: '2026-12-09', payLagDays: 5 }");
         eq(app.run("toLocalISODate(getPayDate(3, '2026-11-26'))"), '2026-12-02');
         eq(app.run("toLocalISODate(getPayDate(3, '2026-12-03'))"), '2026-12-09');
+    });
+    test('A pay cycle set on the Jobs card is used (fortnightly, days after)', () => {
+        app.run("updateJobSetting(3, 'payFrequency', 'fortnightly'); updateJobSetting(3, 'payAnchor', '2026-12-14'); updateJobSetting(3, 'payLagDays', '5')");
+        eq(app.run("toLocalISODate(getPayDate(3, '2026-11-26'))"), '2026-12-14', 'next payday in the fortnight cycle on or after the 7th');
+        eq(app.run("toLocalISODate(getPayDate(3, '2026-12-03'))"), '2026-12-14');
+        eq(app.run("toLocalISODate(getPayDate(3, '2026-12-10'))"), '2026-12-28');
+        app.run("updateJobSetting(3, 'payFrequency', 'weekly'); updateJobSetting(3, 'payLagDays', '0')");
+        eq(app.run("toLocalISODate(getPayDate(3, '2026-11-26'))"), '2026-12-02', 'back to the Wednesday');
     });
     test('Old pay-cycle and expected-hours settings are dropped on load', () => {
         app.load(sampleData());
@@ -2124,6 +2132,30 @@ function fakeCloud(uid = 'me', name = 'Nic', shared = fakeSharedBackend()) {
             notify(uid);
             return members;
         },
+        // Partner pages (the same checks as firestore.rules)
+        async linkPartner(owner, ownerName = '') {
+            const d = shared.docs[owner], email = name.toLowerCase();
+            if (!d || !d.members.includes(email) || (shared.docs[uid] && shared.docs[uid].members.length)) throw new Error('permission denied');
+            store.user = { ...(store.user || {}), partnerOwner: owner, partnerOwnerName: ownerName, email, name };
+        },
+        async unlinkPartner() { if (store.user) { delete store.user.partnerOwner; delete store.user.partnerOwnerName; } },
+        async findPartners() {
+            return Object.values(shared.stores).filter(s => s !== store && s.user && s.user.partnerOwner === uid)
+                .map(s => ({ uid: s.uid, name: s.user.name || '', email: s.user.email || '' }));
+        },
+        forUser(other) {
+            const target = shared.stores[other];
+            const allowed = () => {
+                const u = target && target.user;
+                return !!u && u.partnerOwner === uid && !(shared.docs[other] && shared.docs[other].members.length) && !!shared.docs[uid] && shared.docs[uid].members.includes(u.email);
+            };
+            const guard = fn => async (...a) => { if (!allowed()) throw new Error('permission denied'); return fn(...a); };
+            return {
+                getUser: guard(() => target.user), setCurrentYear: async () => {},
+                listYears: guard(() => target.listYears()), getYear: guard(y => target.getYear(y)),
+                getYearRev: guard(y => target.getYearRev(y)), putYear: guard((...a) => target.putYear(...a))
+            };
+        },
         user: null, years: {}, writes: 0, offline: false,
         async getUser() { return store.user; },
         async setCurrentYear(y) { store.user = { ...(store.user || {}), currentYear: y }; },
@@ -2144,6 +2176,8 @@ function fakeCloud(uid = 'me', name = 'Nic', shared = fakeSharedBackend()) {
             store.years[y] = { ...store.years[y], json: JSON.stringify(data), rev: store.years[y].rev + 1 };
         }
     };
+    shared.stores = shared.stores || {};
+    shared.stores[uid] = store;
     return store;
 }
 const autosaveChecks = (async () => {
@@ -2408,6 +2442,25 @@ const claudeChecks = (async () => {
         const s = JSON.parse(app.run(`JSON.stringify(calSleepFor('2026-12-21', calRealMe().uid))`));
         eq(s.wake, 375); eq(s.bed, 1455);
     });
+    // Sleep that already matches is cleared without asking; a real change stays
+    app.run(`__cc.decided = []; __cc.h.onPending([
+        { id: 's1', type: 'sleep', date: '2026-12-21', wake: '06:15', bed: '00:15', at: 20, status: 'pending' },
+        { id: 's2', type: 'sleep', date: '2026-12-21', bed: '00:15', at: 21, status: 'pending' },
+        { id: 's3', type: 'sleep', date: '2026-12-21', wake: '05:00', at: 22, status: 'pending' }
+    ])`);
+    await new Promise(r => setTimeout(r, 10));
+    test('Sleep from Claude that already matches is cleared, not listed', () => {
+        eq(app.run('connector.pending.map(p => p.id).join()'), 's3', 'only the real change waits');
+        eq(JSON.stringify(app.ctx.__cc.decided), JSON.stringify([['s1', 'approved'], ['s2', 'approved']]));
+        ok(!/12:15am/.test(app.els.claudePending.innerHTML) && /up 5:00am/.test(app.els.claudePending.innerHTML), app.els.claudePending.innerHTML.slice(0, 300));
+        eq(app.run(`calSleepFor('2026-12-21', calRealMe().uid).wake`), 375, 'nothing changed');
+    });
+    test('Matching sleep waits until the shared calendar has loaded', () => {
+        app.run(`__saved = [calSync.owner, calSync.state]; calSync.owner = 'x'; calSync.state = null`);
+        ok(!app.run(`ccSleepUnchanged({ type: 'sleep', date: '2026-12-21', wake: '06:15', bed: '00:15' })`));
+        app.run(`[calSync.owner, calSync.state] = __saved`);
+    });
+
     test('Calendar category names are sent, without Sleep', () => {
         const n = JSON.parse(app.run('JSON.stringify(connectorNames())'));
         ok(n.calCategories.includes('Bayside Cinemas') && !n.calCategories.includes('Sleep'), JSON.stringify(n.calCategories));
@@ -2425,6 +2478,456 @@ const claudeChecks = (async () => {
 })();
 module.exports.pending = Promise.all([module.exports.pending, claudeChecks]);
 
+
+// ---------- routine payments, monthly estimates, other years ----------
+function routineTests() {
+    const app = makeApp('2026-12-20T09:00:00+10:00');
+    const base = () => {
+        const raw = sampleData();
+        raw.categories.push('Car', 'Phone');
+        raw.budgets.Car = 100; raw.budgets.Phone = 50;
+        // Phone bill on the 5th, Jul to Dec
+        ['07', '08', '09', '10', '11', '12'].forEach(mm => raw.expenses.push({ date: `2026-${mm}-05`, category: 'Phone', amount: 45, description: 'Telstra mobile' }));
+        raw.expenses.push({ date: '2026-11-03', category: 'Food', amount: 400 });   // a normal November too
+        raw.expenses.push({ date: '2026-12-01', category: 'Home', amount: 1500, description: 'Mortgage' });
+        return raw;
+    };
+    const rego = { id: 'rego', name: 'Car rego', category: 'Car', freq: 'yearly', start: '2027-03-14', prices: [{ from: '2027-03-14', amount: 900 }] };
+
+    test('Routine: monthly dates keep the day, short months use their last day', () => {
+        app.load(base());
+        const d = app.run("routineDates({ freq: 'monthly', start: '2026-01-31' }, '2026-01-01', '2026-05-31')");
+        eq(d.join(), '2026-01-31,2026-02-28,2026-03-31,2026-04-30,2026-05-31');
+        const f = app.run("routineDates({ freq: 'fortnightly', start: '2026-12-03' }, '2026-12-01', '2027-01-01')");
+        eq(f.join(), '2026-12-03,2026-12-17,2026-12-31');
+        eq(app.run("routineDates({ freq: 'weekly', start: '2026-12-03', end: '2026-12-12' }, '2026-12-01', '2027-01-01')").join(), '2026-12-03,2026-12-10', 'stops at end');
+    });
+    test('Routine: price history, newest price that has started', () => {
+        app.load(base());
+        const r = "({ prices: [{ from: '2026-01-01', amount: 100 }, { from: '2027-03-01', amount: 120 }] })";
+        eq(app.run(`routinePriceOn(${r}, '2027-02-28')`), 100);
+        eq(app.run(`routinePriceOn(${r}, '2027-03-01')`), 120);
+    });
+    test('Routine: suggests the monthly phone bill and the mortgage, not one-off food', () => {
+        app.load(base());
+        const s = app.run('getRoutineSuggestions()');
+        const phone = s.find(x => x.category === 'Phone');
+        ok(phone && phone.freq === 'monthly' && phone.amount === 45 && phone.last === '2026-12-05', JSON.stringify(s));
+        ok(s.some(x => x.category === 'Home' && x.freq === 'monthly'), 'mortgage');
+        ok(!s.some(x => x.category === 'Food'), 'no description, no suggestion');
+    });
+    test('Routine: accepting a suggestion adds it, no means it never comes back', () => {
+        app.load(base());
+        const phoneKey = app.run("getRoutineSuggestions().find(x => x.category === 'Phone').key");
+        app.run(`routineAcceptSuggestion(${JSON.stringify(phoneKey)})`);
+        const r = app.run('appData.routine[0]');
+        ok(r.name === 'Telstra mobile' && r.start === '2026-12-05' && r.done.includes('2026-12-05'), JSON.stringify(r));
+        eq(app.run('routineNextDue(appData.routine[0])'), '2027-01-05');
+        ok(!app.run('getRoutineSuggestions()').some(x => x.category === 'Phone'), 'gone once added');
+        const homeKey = app.run("getRoutineSuggestions().find(x => x.category === 'Home').key");
+        app.run(`routineIgnoreSuggestion(${JSON.stringify(homeKey)})`);
+        eq(app.run('getRoutineSuggestions().length'), 0);
+    });
+    test('Routine: past expenses are recognised as routine payments', () => {
+        const raw = base(); raw.routine = [{ id: 'ph', name: 'Telstra mobile', category: 'Phone', freq: 'monthly', start: '2026-12-05', prices: [{ from: '2026-07-01', amount: 45 }] }];
+        app.load(raw);
+        eq(app.run("[...routineIndex().used].filter(e => e.category === 'Phone').length"), 6, 'Jul to Dec');
+    });
+    test('Routine: due dates wait for you, Add makes an expense, Skip just clears it', () => {
+        const raw = base();
+        raw.routine = [{ id: 'gym', name: 'Gym', category: 'Other', freq: 'weekly', start: '2026-12-08', prices: [{ from: '2026-12-08', amount: 20 }] }];
+        app.load(raw);
+        const due = app.run('getRoutineDue().map(d => d.due)');
+        eq(due.join(), '2026-12-08,2026-12-15', 'two weeks due, none added');
+        ok(/Due now/.test(app.els.routinePayments.innerHTML) && app.els.expensesBadge.textContent === '2', 'shown with badge');
+        app.el('rdAmt-gym-2026-12-08').value = '22';
+        app.run("routineConfirm('gym', '2026-12-08')");
+        const e = app.run("appData.expenses.find(e => e.routineId === 'gym')");
+        ok(e.amount === 22 && e.date === '2026-12-08' && e.category === 'Other' && e.description === 'Gym', JSON.stringify(e));
+        eq(app.run("routinePriceOn(routineFind('gym'), '2026-12-22')"), 22, 'new price remembered');
+        app.run("routineSkip('gym', '2026-12-15')");
+        eq(app.run('getRoutineDue().length'), 0);
+        eq(app.run("appData.expenses.filter(e => e.routineId === 'gym').length"), 1, 'skip adds nothing');
+    });
+    test('Routine: an expense already in (email import) is found and linked, not doubled', () => {
+        const raw = base();
+        raw.expenses.push({ date: '2026-12-16', category: 'Insurance', amount: 61.5, description: 'RACQ car insurance' });
+        raw.routine = [{ id: 'ins', name: 'Car insurance', category: 'Insurance', freq: 'monthly', start: '2026-11-15', prices: [{ from: '2026-11-15', amount: 60 }], done: ['2026-11-15'] }];
+        app.load(raw);
+        const d = app.run('getRoutineDue()[0]');
+        ok(d.match && d.match.amount === 61.5, JSON.stringify(d));
+        ok(/That's it/.test(app.els.routinePayments.innerHTML), 'offered');
+        const before = app.run('appData.expenses.length');
+        app.run("routineLink('ins', '2026-12-15')");
+        eq(app.run('appData.expenses.length'), before, 'nothing added');
+        eq(app.run("appData.expenses.find(e => e.amount === 61.5).routineId"), 'ins');
+        eq(app.run("routinePriceOn(routineFind('ins'), '2027-01-15')"), 61.5, 'price learnt');
+    });
+    test('Routine: a due date in last FY can only be dismissed', () => {
+        const july = makeApp('2027-07-03T09:00:00+10:00');
+        const raw = sampleData(); raw.financialYear = 2027; raw.expenses = [];
+        raw.routine = [{ id: 'x', name: 'Netflix', category: 'Home', freq: 'monthly', start: '2027-05-30', prices: [{ from: '2027-05-30', amount: 20 }], done: ['2027-05-30'] }];
+        july.load(raw);
+        const d = july.run('getRoutineDue()');
+        ok(d.length === 1 && d[0].due === '2027-06-30' && d[0].lastYear, JSON.stringify(d));
+        july.run("routineConfirm('x', '2027-06-30')");
+        eq(july.run('appData.expenses.length'), 0, 'not added to the wrong year');
+    });
+    test('Routine: carries over to a new year with its price history', () => {
+        const raw = base(); raw.routine = [rego];
+        app.load(raw);
+        const next = app.run('buildNewYearData(appData, 2027)');
+        eq(next.routine.length, 1); eq(next.routine[0].prices[0].amount, 900);
+    });
+    test('Estimate: rego counts in full in its month, everyday spending is the average', () => {
+        const raw = base(); raw.routine = [rego, { id: 'ph', name: 'Telstra mobile', category: 'Phone', freq: 'monthly', start: '2026-12-05', prices: [{ from: '2026-07-01', amount: 45 }], done: ['2026-12-05'] }];
+        app.load(raw);
+        const every = app.run('getEverydayEstimate()');
+        eq(every.months.length, 5, 'Jul to Nov');
+        near(every.byCat.Food, 400, 0.01, 'food average');
+        near(every.byCat.Phone, 0, 0.01, 'phone is all routine');
+        const mar = app.run('getMonthEstimate(2027, 2)');
+        near(mar.byCat.Car, 900, 0.01, 'rego in March');
+        near(mar.byCat.Phone, 45, 0.01, 'phone due in March');
+        near(app.run('getMonthEstimate(2027, 3)').byCat.Car || 0, 0, 0.01, 'nothing in April');
+    });
+    test('Estimate: this month is never below what is already spent', () => {
+        const raw = base(); raw.expenses.push({ date: '2026-12-10', category: 'Food', amount: 650 });
+        app.load(raw);
+        const dec = app.run('getMonthEstimate(2026, 11)');
+        near(dec.byCat.Food, 650, 0.01);
+    });
+    test('Estimate: cash flow future months use the expected cost', () => {
+        const raw = base(); raw.routine = [rego];
+        app.load(raw);
+        ok(/Car \(expected, bills \$900\)/.test(app.els.cashFlowProjection.innerHTML), 'March shows the rego');
+        ok(/Car rego/.test(strip(app.els.comingUp.innerHTML)) && /financial year/.test(app.els.comingUp.innerHTML), 'next 12 months goes past 30 June');
+        ok(/Expected/.test(strip(app.els.monthAhead.innerHTML)), 'this month card');
+    });
+    test('Estimate: with no history, everyday spending comes from budgets less routine payments', () => {
+        const fresh = makeApp('2026-07-10T09:00:00+10:00');
+        const raw = sampleData(); raw.expenses = []; raw.income = [];
+        raw.categories.push('Car'); raw.budgets.Car = 100;
+        raw.routine = [{ ...rego, start: '2026-09-01', prices: [{ from: '2026-09-01', amount: 600 }] }];
+        fresh.load(raw);
+        near(fresh.run('getEverydayEstimate().byCat.Car'), 50, 0.01, '100 budget less 600/12');
+    });
+    test('Calendar: routine due dates show on the day, never yours in View as', () => {
+        const raw = base(); raw.routine = [{ ...rego, start: '2026-12-18' }];
+        app.load(raw);
+        app.run('calendarWeekOffset = 0; renderCalendar()');
+        ok(/class="cal-bill[^"]*" title="Due\nCar rego \$900\.00"/.test(app.els.calendarGrid.innerHTML), 'shown');
+        app.run('calPreviewAs = { uid: "her", name: "Her" }');
+        eq(app.run("calBillsOn('2026-12-18').length"), 0, 'yours hidden in View as');
+        app.run('calPreviewAs = null');
+    });
+    test('Expenses: the date can be changed in the list', () => {
+        app.load(base());
+        const idx = app.run("appData.expenses.findIndex(e => e.date === '2026-11-03')");
+        ok(/type="date" class="inline-edit expense-date-input/.test(app.els.expenseList.innerHTML), 'date box shown');
+        app.run(`updateExpense(${idx}, 'date', '2026-11-08')`);
+        eq(app.run(`appData.expenses[${idx}].date`), '2026-11-08');
+        app.run(`updateExpense(${idx}, 'date', '')`);
+        eq(app.run(`appData.expenses[${idx}].date`), '2026-11-08', 'a cleared box keeps the date');
+        app.run(`updateExpense(${idx}, 'date', '2027-07-02')`);
+        ok(/another financial year/.test(app.els.fileStatus.textContent), 'warned');
+    });
+    test('Calendar: your sleep bars sit in front of events, even a hovered or selected one', () => {
+        const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'style.css'), 'utf8');
+        const m = css.match(/\.calendar-day-col \.sleep-bar:not\(\.fixed\) \{ z-index: (\d+); \}/);
+        ok(m && Number(m[1]) > 6 && Number(m[1]) < 20, 'above hover (5) and selected (6), below a dragged event (20)');
+    });
+}
+
+// Other years are read from the database and compared
+const otherYearChecks = (async () => {
+    const app = makeApp('2026-12-20T09:00:00+10:00');
+    const cloud = fakeCloud();
+    const last = sampleData(); last.financialYear = 2025;
+    last.expenses = ['2025-08', '2025-09', '2025-10', '2026-03'].flatMap(m => [{ date: `${m}-01`, category: 'Home', amount: 1400 }, { date: `${m}-10`, category: 'Food', amount: 300 }]);
+    cloud.years[2025] = { json: JSON.stringify(last), rev: 1 };
+    cloud.years[2026] = { json: JSON.stringify(sampleData()), rev: 1 };
+    app.ctx.cloudStore = cloud;
+    app.run('cloudStore = globalThis.cloudStore');
+    await app.run('openYear(2026)');
+    await new Promise(r => setTimeout(r, 20));
+    test('Other years: last year is loaded read-only', () => eq(app.run('Object.keys(otherYears).join()'), '2025'));
+    test('Compare years: average month per category, with the change', () => {
+        const html = strip(app.els.yearCompare.innerHTML);
+        ok(/2025–26/.test(html) && /2026–27 so far/.test(html), html.slice(0, 300));
+        const y = app.run('getYearComparison()');
+        eq(y[2025].months, 4); near(y[2025].byCat.Home / 4, 1400, 0.01);
+        ok(/Home \$1,400 \$1,500 \+7%/.test(html), html);
+    });
+    test('Other years: nothing in last year changes', () => eq(cloud.years[2025].rev, 1));
+})();
+module.exports.pending = Promise.all([module.exports.pending, otherYearChecks]);
+
+
+// ---------- jobs you set up ----------
+{
+    const app = makeApp('2026-12-21T09:00:00+10:00');
+    test('Jobs: an older file keeps its three jobs, same ids, rates and shifts', () => {
+        app.load(sampleData());
+        const jobs = app.run('getJobs()');
+        eq(jobs.map(j => `${j.id}:${j.name}:${j.ph}`).join(), '1:Avanale:false,2:Cinema:true,3:Thiess:false');
+        eq(app.run('jobRate(1)'), 30); eq(app.run("jobRate(2, undefined, true)"), 50);
+        ok(app.run('getTotalIncome()') > 0, 'pay still adds up');
+    });
+    test('Jobs: a new person starts with no jobs and nothing of anyone else\'s', () => {
+        app.run('appData = normalizeAppData({}); updateUI()');
+        eq(app.run('getJobs().length'), 0);
+        eq(app.run('JSON.stringify(appData.rates)'), '{}');
+        ok(/Add each job you work/.test(app.els.rateCards.innerHTML), 'prompt to add one');
+        ok(!/Avanale|Cinema|Thiess/.test(app.els.rateCards.innerHTML), 'no fixed names');
+        eq(app.run('JSON.stringify(appData.budgets)'), '{}', 'no budgets of anyone else\'s');
+    });
+    test('Jobs: add, rename, colour, public holiday rate and pay cycle', () => {
+        app.run('appData = normalizeAppData({}); updateUI()');
+        app.el('newJobName').value = 'Café';
+        app.run('addJob()');
+        app.el('newJobName').value = 'Tutoring';
+        app.run('addJob()');
+        const jobs = app.run('getJobs()');
+        eq(jobs.map(j => `${j.id}:${j.name}:${j.colour}`).join(), '1:Café:blue,2:Tutoring:purple', 'own ids and different colours');
+        app.run("updateJob(1, 'name', 'Corner Café'); updateJob(1, 'colour', 'cyan'); updateJob(1, 'ph', true); updateJob(1, 'name', '  ')");
+        eq(app.run('getJob(1).name'), 'Corner Café', 'a blank name is ignored');
+        ok(app.run('jobHasPh(1) && !jobHasPh(2)'));
+        app.run("setCurrentRate(1, 'rate', '27.5'); setCurrentRate(1, 'ph', '55')");
+        eq(app.run('jobRate(1)'), 27.5); eq(app.run('jobRate(1, undefined, true)'), 55);
+        app.run("updateJobSetting(2, 'payFrequency', 'fortnightly'); updateJobSetting(2, 'payAnchor', '2026-12-24'); updateJobSetting(2, 'startDate', '2027-01-04')");
+        eq(app.run("toLocalISODate(getPayDate(2, '2027-01-07'))"), '2027-01-21');
+        ok(!app.run("isJobActiveInWeek(2, '2026-12-17')") && app.run("isJobActiveInWeek(2, '2027-01-07')"), 'start date counts');
+        const cards = app.els.rateCards.innerHTML;
+        ok(/value="Corner Café"/.test(cards) && /--job:#22d3ee/.test(cards), 'card shows name and colour');
+        eq(app.run('JSON.stringify(connectorNames().jobs)'), '["Corner Café","Tutoring"]', 'names follow the setup');
+        eq(app.run('buildNewYearData(appData, 2027).jobs.length'), 2, 'carried into a new year');
+    });
+    test('Jobs: shifts use the job\'s colour; a job with shifts can\'t be removed', () => {
+        app.run("appData.income = [{ date: '2026-12-17', shifts: [{ job: 1, hours: 5, id: 's1', ph: false }] }]; openWeeks.add('2026-12-17'); updateUI()");
+        ok(/shift-row job1" style="--job:#22d3ee;"/.test(app.els.incomeList.innerHTML) && /Corner Café/.test(app.els.incomeList.innerHTML));
+        eq(app.run('getTotalIncome()'), 137.5);
+        app.run('removeJob(1)');
+        eq(app.run('getJobs().length'), 2, 'kept');
+        ok(/has shifts logged/.test(app.dialogs[app.dialogs.length - 1]));
+        app.run('removeJob(2)');
+        eq(app.run('getJobs().map(j => j.id).join()'), '1', 'an unused job goes');
+        ok(app.run("!('job2' in appData.rates) && !('job2' in appData.jobSettings)"), 'and its settings');
+    });
+    test('Jobs: tax and the year summary list your own jobs', () => {
+        app.run('updateUI()');
+        ok(app.run("getJobs().map(j => j.name).join()") === 'Corner Café');
+        ok(/Corner Café/.test(app.els.incomeSummary.innerHTML), 'income summary');
+    });
+}
+
+// ---------- your partner's own pages, and View as ----------
+const partnerChecks = (async () => {
+    const backend = fakeSharedBackend();
+    const nic = makeApp('2026-12-21T09:00:00+10:00');
+    const nicCloud = fakeCloud('nic-uid', 'Nic', backend);
+    nicCloud.user = { currentYear: 2026 };
+    nicCloud.years[2026] = { json: JSON.stringify(sampleData()), rev: 1, closedOn: null };
+    nic.ctx.__cloud = nicCloud;
+    await nic.run("cloudStore = __cloud; signedInUser = { uid: 'nic-uid', email: 'nic@gmail.com', name: 'Nic' }; openStartYear()");
+    nic.els.shareEmail = { value: 'her@gmail.com' };
+    await nic.run('shareShoppingWith()');
+    const nicYear = () => JSON.parse(nicCloud.years[2026].json);
+
+    // Before she's opened the app: View as has none of her pages
+    await nic.run('calTogglePreview()');
+    test('View as: before she opens the app, your data stays put', () => {
+        ok(nic.run('calPreviewAs && !partnerView'), 'previewing, no data of hers');
+        eq(nic.run('getJobs().length'), 3, 'still your jobs on screen');
+    });
+    await nic.run('calTogglePreview()');
+
+    // Her app (she once opened it before being added, so she has an empty Shopping of her own)
+    backend.docs['her-uid'] = { owner: 'her-uid', ownerName: 'Sarah', members: [], json: '{}', rev: 1, calJson: null, calRev: 0 };
+    const her = makeApp('2026-12-21T09:00:00+10:00');
+    const herCloud = fakeCloud('her-uid', 'her@gmail.com', backend);
+    her.ctx.__cloud = herCloud;
+    her.ctx.__share = await herCloud.getMembership('her@gmail.com');
+    await her.run("cloudStore = __cloud; signedInUser = { uid: 'her-uid', email: 'her@gmail.com', name: 'Sarah' }; enterMemberMode(__share)");
+    test('Partner: she\'s asked once, and her pages are linked to you when she says yes', () => {
+        eq(herCloud.user.partnerOwner, 'nic-uid');
+        ok(/Nic shares Shopping and Calendar with you/.test(her.dialogs.join('|')), 'asked');
+        ok(/Nic can see and edit your pages/.test(her.els.partnerNote.textContent), her.els.partnerNote.textContent);
+    });
+    const asked = her.dialogs.length;
+    her.run('stopSharedShopping(); stopSharedCalendar()');
+    await her.run('enterMemberMode(__share)');
+    test('Partner: not asked again for the same person', () => eq(her.dialogs.length, asked));
+    // Someone who says no
+    const no = makeApp('2026-12-21T09:00:00+10:00');
+    const noCloud = fakeCloud('no-uid', 'no@gmail.com', backend);
+    backend.docs['nic-uid'].members.push('no@gmail.com');
+    backend.members['no@gmail.com'] = { owner: 'nic-uid', ownerName: 'Nic' };
+    no.ctx.__cloud = noCloud; no.ctx.__share = backend.members['no@gmail.com']; no.ctx.__confirmAnswer = false;
+    await no.run("cloudStore = __cloud; signedInUser = { uid: 'no-uid', email: 'no@gmail.com', name: 'No' }; enterMemberMode(__share)");
+    test('Partner: saying no links nothing, and still shows Shopping and her own pages', () => {
+        ok(!noCloud.user || !noCloud.user.partnerOwner, 'not linked');
+        eq(no.els.partnerNote.textContent, '');
+        ok(no.run('memberMode && Array.isArray(appData.jobs)'));
+    });
+    no.run('stopSharedShopping(); stopSharedCalendar()');
+    backend.docs['nic-uid'].members = backend.docs['nic-uid'].members.filter(m => m !== 'no@gmail.com');
+    delete backend.members['no@gmail.com'];
+    test('Partner: she starts with her own empty finances', () => {
+        ok(her.run('memberMode') && her.run('getJobs().length') === 0 && her.run('appData.expenses.length') === 0 && her.run('getTotalIncome()') === 0);
+        ok(her.run("getShopping() && calSync.member"), 'and your shared Shopping and Calendar');
+    });
+    her.el('newJobName').value = 'Bakery';
+    her.run("addJob(); setCurrentRate(1, 'rate', '26'); appData.expenses.push({ date: '2026-12-20', category: 'Food', description: 'Her lunch', amount: 15, deductible: false, excludeFromTotals: false, split: false, myShare: null }); updateUI()");
+    const nicWrites = nicCloud.writes;
+    await her.run('saveData()');
+    test('Partner: she saves to her own years, never yours', () => {
+        const hers = JSON.parse(herCloud.years[2026].json);
+        ok(hers.jobs[0].name === 'Bakery' && hers.expenses.some(e => e.description === 'Her lunch'), 'hers saved');
+        eq(nicCloud.writes, nicWrites, 'yours untouched');
+        ok(!nicYear().expenses.some(e => e.description === 'Her lunch'));
+    });
+    let refusedYours = false;
+    try { await herCloud.forUser('nic-uid').getYear(2026); } catch (e) { refusedYours = /permission/.test(e.message); }
+    test('Partner: her store can\'t open your years', () => ok(refusedYours));
+
+    // You, with an edit not saved yet, View as her
+    nic.run("updateBudget('Food', '777')");
+    await nic.run('calTogglePreview()');
+    test('View as: opens her pages from her data', () => {
+        ok(nic.run('!!partnerView'), 'her data on screen');
+        eq(nic.run('getJobs().map(j => j.name).join()'), 'Bakery');
+        ok(nic.run("appData.expenses.some(e => e.description === 'Her lunch')"));
+    });
+    test('View as: your unsaved edit was saved first', () => eq(nicYear().budgets.Food, 777));
+    test('View as: her job names are never sent to your Claude connector', () => {
+        ok(nic.run('calPreviewing()'), 'connector names wait while previewing');
+    });
+    nic.run("appData.expenses.push({ date: '2026-12-21', category: 'Food', description: 'Added by Nic', amount: 9, deductible: false, excludeFromTotals: false, split: false, myShare: null }); updateUI()");
+    await nic.run('calTogglePreview()');
+    test('View as: your change saves to her data when you stop', () => {
+        ok(JSON.parse(herCloud.years[2026].json).expenses.some(e => e.description === 'Added by Nic'));
+        ok(!nicYear().expenses.some(e => e.description === 'Added by Nic'), 'not to yours');
+    });
+    test('View as: stopping puts your own data back', () => {
+        ok(nic.run('!partnerView && !calPreviewAs'));
+        eq(nic.run('getJobs().length'), 3);
+        eq(nic.run("appData.budgets.Food"), 777);
+        ok(!nic.run("appData.expenses.some(e => e.description === 'Her lunch' || e.description === 'Added by Nic')"));
+        ok(!nic.run('hasUnsavedChanges()'), 'nothing left to save');
+    });
+
+    // You stop sharing with her: her pages close to you, and her app unlinks
+    nic.ctx.confirm = () => true;
+    await nic.run("stopSharingWith('her@gmail.com')");
+    await nic.run('calTogglePreview()');
+    test('View as: once you stop sharing, her pages can\'t be opened', () => {
+        ok(nic.run('!partnerView'), 'refused');
+        eq(nic.run('getJobs().length'), 3, 'your data stays on screen');
+    });
+    await nic.run('calTogglePreview()');
+    her.run("memberMode = false; stopSharedShopping(); stopSharedCalendar()");
+    await her.run('openStartYear()');
+    test('Partner: when you stop sharing, her app takes the link away', () => ok(!herCloud.user.partnerOwner));
+    nic.run('stopSharedShopping(); stopSharedCalendar(); stopConnector()');
+    her.run('stopSharedShopping(); stopSharedCalendar()');
+})();
+module.exports.pending = Promise.all([module.exports.pending, partnerChecks]);
+
+
+// ---------- Home page: loan, tracking against the minimum, graph ----------
+{
+    const app = makeApp('2026-12-21T09:00:00+10:00');
+    const withLoan = loan => { const raw = sampleData(); raw.loan = { ...raw.loan, ...loan }; return raw; };
+    test('Loan: the minimum schedule matches the standard formula', () => {
+        app.load(withLoan({ initial: 560000, rate: 6.5, term: 30, startDate: '2023-03-01' }));
+        const s = app.run('(() => { const s = loanMinimumSchedule(appData.loan); return { p: s.payment, b0: s.balanceAt(0), b45: s.balanceAt(45), end: s.balanceAt(360) }; })()');
+        near(s.p, 3539.58, 0.05, 'monthly repayment on $560k at 6.5% over 30 years');
+        eq(s.b0, 560000); eq(s.end, 0);
+        const r = 0.065 / 12, g = Math.pow(1 + r, 45);
+        near(s.b45, 560000 * g - s.p * (g - 1) / r, 0.01);
+    });
+    test('Loan: ahead of the minimum, in dollars and months, and counting the offset', () => {
+        app.load(withLoan({ initial: 560000, currentBalance: 498000, rate: 6.5, term: 30, offset: 42000, startDate: '2023-03-01' }));
+        const t = app.run('getLoanTracking()');
+        eq(t.elapsed, 45, 'Mar 2023 to Dec 2026');
+        ok(t.ahead > 30000 && t.ahead < 40000, String(t.ahead));
+        ok(t.monthsAhead > 30 && Number.isInteger(t.monthsAhead), String(t.monthsAhead));
+        near(t.withOffset, t.ahead + 42000, 0.01);
+        near(t.paidOff, 62000 / 560000, 1e-9);
+        const html = strip(app.els.loanDetails.innerHTML);
+        ok(/Ahead of minimum \$3\d,\d{3}/.test(html) && /months ahead/.test(html) && /counting offset/.test(html), html);
+        ok(/Paid off 11%/.test(html), 'paid off so far');
+    });
+    test('Loan: behind the minimum shows as a warning', () => {
+        app.load(withLoan({ initial: 560000, currentBalance: 545000, rate: 6.5, term: 30, offset: 0, startDate: '2023-03-01' }));
+        const t = app.run('getLoanTracking()');
+        ok(t.ahead < 0 && t.monthsAhead < 0);
+        ok(/stat-tile warn/.test(app.els.loanDetails.innerHTML) && /Behind minimum/.test(app.els.loanDetails.innerHTML));
+    });
+    test('Loan: saving the boxes keeps rate changes from Home Loans and Claude', () => {
+        app.load(withLoan({ rateChanges: [{ date: '2027-02-01', rate: 5.9, lender: 'X' }], rateAppliedFrom: '2026-11-01' }));
+        app.el('loanInitial').value = '560000'; app.el('loanCurrentBalance').value = '490000'; app.el('loanRate').value = '6.19';
+        app.el('loanTerm').value = '30'; app.el('offsetBalance').value = '40000'; app.el('loanStartDate').value = '2023-03-01';
+        app.run('updateLoan()');
+        eq(app.run('appData.loan.rateChanges.length'), 1, 'kept');
+        eq(app.run('appData.loan.rateAppliedFrom'), '2026-11-01');
+        eq(app.run('appData.loan.rate'), 6.19);
+        app.el('loanStartDate').value = '';
+        app.run('updateLoan()');
+        eq(app.run('appData.loan.startDate'), '2023-03-01', 'a cleared date keeps the old one');
+    });
+    test('Loan: "Your loan" is folded once it\'s set, open while empty', () => {
+        app.load(withLoan({ initial: 560000, startDate: '2023-03-01' }));
+        eq(app.el('loanSetup').open, false);
+        ok(/\$560,000 from 1 Mar 2023 over 30 years/.test(strip(app.els.loanSetupSummary.innerHTML)));
+        app.load(withLoan({ initial: 0 }));
+        eq(app.el('loanSetup').open, true);
+        app.el('loanSetup').dataset.user = '1'; app.el('loanSetup').open = false;
+        app.run('updateUI()');
+        eq(app.el('loanSetup').open, false, 'left as you set it');
+        delete app.el('loanSetup').dataset.user;
+    });
+    test('Payoff: the minimum, the term end, and your spare money only when there is some', () => {
+        app.load(withLoan({ initial: 560000, currentBalance: 498000, rate: 6.5, term: 30, offset: 42000, startDate: '2023-03-01' }));
+        const html = strip(app.els.payoffSummary.innerHTML);
+        ok(/Minimum repayments Each month \$3,\d{3}/.test(html) && /Term ends Mar 2053/.test(html), html);
+        const surplus = app.run('getMonthlyLoanSurplus()');
+        if (surplus > 0) ok(/Saves \$[\d,]+ and [\d.]+ years/.test(html), 'saving shown');
+        else ok(/No spare money/.test(html), 'says there is none');
+        ok(!/\$-/.test(html), 'no negative dollars');
+    });
+    test('Payoff: with spare money, it shows how much sooner and cheaper', () => {
+        app.load(withLoan({ initial: 560000, currentBalance: 498000, rate: 6.5, term: 30, offset: 42000, startDate: '2023-03-01' }));
+        app.run('getMonthlyLoanSurplus = () => 1000; renderPayoffSummary(); renderLoanLineGraph()');
+        const p = app.run('getLoanPayoff()');
+        ok(p.withExtra.months < p.min.months && p.withExtra.totalInterest < p.min.totalInterest);
+        ok(/With your spare money \+\$1,000 a month/.test(strip(app.els.payoffSummary.innerHTML)) && /Saves/.test(app.els.payoffSummary.innerHTML));
+    });
+    test('Graph: only the milestones are marked, and nothing overlaps', () => {
+        app.load(withLoan({ initial: 560000, currentBalance: 498000, rate: 6.5, term: 30, offset: 42000, startDate: '2023-03-01' }));
+        const h = app.els.loanLineGraph.innerHTML;
+        const circles = (h.match(/<circle/g) || []).length;
+        ok(circles <= 7, `${circles} points`);
+        ok(/Start \$560k/.test(h) && /Now \$498k/.test(h) && /25% paid/.test(h) && /50% paid/.test(h) && /75% paid/.test(h) && /Paid off 20\d\d/.test(h), strip(h));
+        ok(/stroke-dasharray="5 5"/.test(h), 'minimum path drawn');
+        ok(/Minimum repayments from the start/.test(h), 'legend');
+        // Label boxes never overlap
+        const boxes = [...h.matchAll(/<text x="([\d.]+)" y="([\d.]+)" text-anchor="(\w+)" font-size="(\d+)"[^>]*>([^<]+)<\/text>/g)].map(m => {
+            const x = +m[1], y = +m[2], size = +m[4], w = m[5].length * size * 0.58 + 6;
+            const x1 = m[3] === 'start' ? x : m[3] === 'end' ? x - w : x - w / 2;
+            return { x1, x2: x1 + w, y1: y - size, y2: y + 3, t: m[5] };
+        });
+        ok(boxes.length >= 6, 'labels placed');
+        const clash = boxes.find((a, i) => boxes.some((b, j) => j > i && a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1));
+        ok(!clash, 'overlap: ' + JSON.stringify(clash));
+    });
+    test('Graph and payoff: an empty loan says what to add', () => {
+        app.load(withLoan({ initial: 0, currentBalance: 0 }));
+        ok(/Add your loan above/.test(app.els.loanLineGraph.innerHTML) && /Add your balance owing/.test(app.els.payoffSummary.innerHTML));
+    });
+}
+
 // ---------- report ----------
 splitPartnerTests();
 payRiseTests();
@@ -2433,6 +2936,7 @@ calendarTimeTests();
 weekEntryTests();
 contextMenuTests();
 taxReturnTests();
+routineTests();
 tabLayoutTests();
 sleepTests();
 buildStampTests();

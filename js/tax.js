@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['tax.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['tax.js'] = '20261221-212507';
 // ================================================================
 // TAX - Tax calculations, bracket editor
 // ================================================================
@@ -225,7 +225,7 @@ function getTaxReturnFigures() {
         const into = e.actual ? paid : expected;
         into[e.jobId] = (into[e.jobId] || 0) + e.amount;
     });
-    const employers = JOBS.map(j => ({ name: j.name, paid: paid[j.id] || 0, expected: (paid[j.id] || 0) + (expected[j.id] || 0) }))
+    const employers = getJobs().map(j => ({ name: j.name, paid: paid[j.id] || 0, expected: (paid[j.id] || 0) + (expected[j.id] || 0) }))
         .filter(e => e.expected > 0);
     // Marginal rate and room left in the bracket
     const brackets = getTaxBrackets();

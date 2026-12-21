@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="css/style.css?v=20261219-222456" />
+    <link rel="stylesheet" href="css/style.css?v=20261221-212507" />
 </head>
 <body>
 
@@ -46,7 +46,7 @@
         <nav class="tabs">
             <button class="tab active" data-tab="dashboard"><span class="tab-num">01</span>Dashboard</button>
             <button class="tab" data-tab="income"><span class="tab-num">02</span>Income</button>
-            <button class="tab" data-tab="expenses"><span class="tab-num">03</span>Expenses</button>
+            <button class="tab" data-tab="expenses"><span class="tab-num">03</span><span class="tab-badge" id="expensesBadge" style="display:none;"></span>Expenses</button>
             <button class="tab" data-tab="home"><span class="tab-num">04</span>Home</button>
             <button class="tab" data-tab="tax"><span class="tab-num">05</span>Tax</button>
             <button class="tab" data-tab="networth"><span class="tab-num">06</span>Net Worth</button>
@@ -70,6 +70,7 @@
                 <span class="preview-btn-label">View as partner</span>
             </button>
             <span class="path" id="signedInAs"></span>
+            <span class="partner-note" id="partnerNote" style="display:none;"></span>
             <button class="footer-link" onclick="signOut()">Sign out</button>
         </div>
     </aside>
@@ -164,40 +165,9 @@
 
         <div class="card">
             <div class="card-header">
-                <div class="card-title">Pay Rates</div>
+                <div class="card-title">Jobs &amp; Pay</div>
             </div>
-            <div class="rate-cards">
-                <div class="rate-card">
-                    <div class="rate-label">Avanale</div>
-                    <input class="rate-input" id="rateJob1" type="number" step="0.01" onchange="setCurrentRate(1, 'rate', this.value)" />
-                    <div class="rate-since" id="rateSinceJob1"></div>
-                    <div class="pay-rises" id="payRisesJob1"></div>
-                </div>
-                <div class="rate-card">
-                    <div class="rate-label">Bayside Cinemas</div>
-                    <input class="rate-input" id="rateJob2" type="number" step="0.01" onchange="setCurrentRate(2, 'rate', this.value)" />
-                    <div class="rate-since" id="rateSinceJob2"></div>
-                    <div class="ph-rate-row">
-                        <label>PH rate</label>
-                        <input class="rate-input" id="phRateJob2" type="number" step="0.01" onchange="setCurrentRate(2, 'ph', this.value)" style="color:var(--amber);" />
-                    </div>
-                    <div class="pay-rises" id="payRisesJob2"></div>
-                </div>
-                <div class="rate-card">
-                    <div class="rate-label">Thiess</div>
-                    <input class="rate-input" id="rateJob3" type="number" step="0.01" onchange="setCurrentRate(3, 'rate', this.value)" />
-                    <div class="rate-since" id="rateSinceJob3"></div>
-                    <div class="ph-rate-row">
-                        <label>Starts</label>
-                        <input class="rate-input" id="job3Start" type="date" onchange="updateJobDates()" />
-                    </div>
-                    <div class="ph-rate-row">
-                        <label>Ends</label>
-                        <input class="rate-input" id="job3End" type="date" onchange="updateJobDates()" />
-                    </div>
-                    <div class="pay-rises" id="payRisesJob3"></div>
-                </div>
-            </div>
+            <div class="rate-cards" id="rateCards"></div>
         </div>
 
         <div class="card">
@@ -257,6 +227,27 @@
 
         <div class="card">
             <div class="card-header">
+                <div class="card-title">Routine Payments</div>
+            </div>
+            <div id="routinePayments"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">This Month</div>
+            </div>
+            <div id="monthAhead"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">Next 12 Months</div>
+            </div>
+            <div id="comingUp"></div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
                 <div class="card-title">Categories</div>
             </div>
             <div class="category-input-group" style="margin-bottom:8px;">
@@ -307,6 +298,13 @@
             </div>
             <div id="categoryMonthlyAverage"></div>
         </div>
+
+        <div class="card">
+            <div class="card-header">
+                <div class="card-title">Compare Years</div>
+            </div>
+            <div id="yearCompare"></div>
+        </div>
     </div>
 
     <!-- TAB: HOME -->
@@ -316,18 +314,25 @@
                 <div class="card-header">
                     <div class="card-title">Home Loan</div>
                 </div>
-                <div class="form-row">
-                    <input type="number" id="loanInitial" placeholder="Initial Loan Amount" />
-                    <input type="number" id="loanCurrentBalance" placeholder="Current Balance" />
-                </div>
-                <div class="form-row">
-                    <input type="number" id="loanRate" placeholder="Rate %" step="0.01" />
-                    <input type="date" id="loanStartDate" placeholder="Loan Start Date" />
-                    <input type="number" id="loanTerm" placeholder="Term (Years)" />
-                </div>
-                <div class="form-row">
-                    <input type="number" id="offsetBalance" placeholder="Offset Balance" />
-                    <button class="btn btn-primary" onclick="updateLoan()">Update Loan</button>
+                <details class="loan-setup" id="loanSetup">
+                    <summary onclick="this.parentNode.dataset.user = '1'"><span class="loan-group">Your loan</span><span class="loan-setup-summary" id="loanSetupSummary"></span><span class="loan-edit">Edit</span></summary>
+                    <div class="loan-fields">
+                        <label class="loan-field"><span>Amount borrowed</span>
+                            <span class="loan-input"><i>$</i><input type="number" id="loanInitial" min="0" step="1000" inputmode="decimal" onchange="updateLoan()" /></span></label>
+                        <label class="loan-field"><span>Start date</span>
+                            <input type="date" id="loanStartDate" onchange="updateLoan()" /></label>
+                        <label class="loan-field"><span>Term</span>
+                            <span class="loan-input"><input type="number" id="loanTerm" min="1" max="40" step="1" inputmode="numeric" onchange="updateLoan()" /><i>years</i></span></label>
+                    </div>
+                </details>
+                <div class="loan-group loan-now-head">Now</div>
+                <div class="loan-fields">
+                    <label class="loan-field"><span>Balance owing</span>
+                        <span class="loan-input"><i>$</i><input type="number" id="loanCurrentBalance" min="0" step="100" inputmode="decimal" onchange="updateLoan()" /></span></label>
+                    <label class="loan-field"><span>Offset</span>
+                        <span class="loan-input"><i>$</i><input type="number" id="offsetBalance" min="0" step="100" inputmode="decimal" onchange="updateLoan()" /></span></label>
+                    <label class="loan-field"><span>Interest rate</span>
+                        <span class="loan-input"><input type="number" id="loanRate" min="0" max="25" step="0.01" inputmode="decimal" onchange="updateLoan()" /><i>%</i></span></label>
                 </div>
                 <div id="loanDetails" class="mt-16"></div>
             </div>
@@ -346,14 +351,14 @@
 
         <div class="card">
             <div class="card-header">
-                <div class="card-title">Home Loan Payoff Projection</div>
+                <div class="card-title">Payoff</div>
             </div>
             <div id="payoffSummary"></div>
         </div>
 
         <div class="card">
             <div class="card-header">
-                <div class="card-title">Loan Balance Projection</div>
+                <div class="card-title">Loan Balance</div>
             </div>
             <div id="loanLineGraph"></div>
         </div>
@@ -514,41 +519,42 @@
 <!-- ============================================================
    JAVASCRIPT - All modular files
    ============================================================ -->
-<script>window.APP_BUILD = '20261219-222456'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'claude-connector.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
-<script src="js/vendor/firebase-app-compat.js?v=20261219-222456"></script>
-<script src="js/vendor/firebase-auth-compat.js?v=20261219-222456"></script>
-<script src="js/vendor/firebase-firestore-compat.js?v=20261219-222456"></script>
-<script src="js/firebase-config.js?v=20261219-222456"></script>
-<script src="js/data.js?v=20261219-222456"></script>
-<script src="js/file.js?v=20261219-222456"></script>
-<script src="js/stats.js?v=20261219-222456"></script>
-<script src="js/charts.js?v=20261219-222456"></script>
-<script src="js/expenses.js?v=20261219-222456"></script>
-<script src="js/income.js?v=20261219-222456"></script>
-<script src="js/budgets.js?v=20261219-222456"></script>
-<script src="js/loan.js?v=20261219-222456"></script>
-<script src="js/renovation.js?v=20261219-222456"></script>
-<script src="js/tax.js?v=20261219-222456"></script>
-<script src="js/networth.js?v=20261219-222456"></script>
-<script src="js/calendar.js?v=20261219-222456"></script>
-<script src="js/sleep.js?v=20261219-222456"></script>
-<script src="js/lists.js?v=20261219-222456"></script>
-<script src="js/shopping-data.js?v=20261219-222456"></script>
-<script src="js/shared-calendar.js?v=20261219-222456"></script>
-<script src="js/shared-shopping.js?v=20261219-222456"></script>
-<script src="js/shopping.js?v=20261219-222456"></script>
-<script src="js/meals-excel.js?v=20261219-222456"></script>
-<script src="js/backup-excel.js?v=20261219-222456"></script>
-<script src="js/weather-news.js?v=20261219-222456"></script>
-<script src="js/rate-tracker.js?v=20261219-222456"></script>
-<script src="js/investments.js?v=20261219-222456"></script>
-<script src="js/planning.js?v=20261219-222456"></script>
-<script src="js/claude-connector.js?v=20261219-222456"></script>
-<script src="js/summary.js?v=20261219-222456"></script>
-<script src="js/ui.js?v=20261219-222456"></script>
-<script src="js/tab-layout.js?v=20261219-222456"></script>
-<script src="js/context-menu.js?v=20261219-222456"></script>
-<script src="js/app.js?v=20261219-222456"></script>
+<script>window.APP_BUILD = '20261221-212507'; window.APP_SCRIPTS = ['data.js', 'file.js', 'stats.js', 'charts.js', 'expenses.js', 'income.js', 'routine.js', 'budgets.js', 'loan.js', 'renovation.js', 'tax.js', 'networth.js', 'calendar.js', 'sleep.js', 'lists.js', 'shopping-data.js', 'shared-calendar.js', 'shared-shopping.js', 'shopping.js', 'meals-excel.js', 'backup-excel.js', 'weather-news.js', 'rate-tracker.js', 'investments.js', 'planning.js', 'claude-connector.js', 'summary.js', 'ui.js', 'tab-layout.js', 'context-menu.js', 'app.js'];</script>
+<script src="js/vendor/firebase-app-compat.js?v=20261221-212507"></script>
+<script src="js/vendor/firebase-auth-compat.js?v=20261221-212507"></script>
+<script src="js/vendor/firebase-firestore-compat.js?v=20261221-212507"></script>
+<script src="js/firebase-config.js?v=20261221-212507"></script>
+<script src="js/data.js?v=20261221-212507"></script>
+<script src="js/file.js?v=20261221-212507"></script>
+<script src="js/stats.js?v=20261221-212507"></script>
+<script src="js/charts.js?v=20261221-212507"></script>
+<script src="js/expenses.js?v=20261221-212507"></script>
+<script src="js/income.js?v=20261221-212507"></script>
+<script src="js/routine.js?v=20261221-212507"></script>
+<script src="js/budgets.js?v=20261221-212507"></script>
+<script src="js/loan.js?v=20261221-212507"></script>
+<script src="js/renovation.js?v=20261221-212507"></script>
+<script src="js/tax.js?v=20261221-212507"></script>
+<script src="js/networth.js?v=20261221-212507"></script>
+<script src="js/calendar.js?v=20261221-212507"></script>
+<script src="js/sleep.js?v=20261221-212507"></script>
+<script src="js/lists.js?v=20261221-212507"></script>
+<script src="js/shopping-data.js?v=20261221-212507"></script>
+<script src="js/shared-calendar.js?v=20261221-212507"></script>
+<script src="js/shared-shopping.js?v=20261221-212507"></script>
+<script src="js/shopping.js?v=20261221-212507"></script>
+<script src="js/meals-excel.js?v=20261221-212507"></script>
+<script src="js/backup-excel.js?v=20261221-212507"></script>
+<script src="js/weather-news.js?v=20261221-212507"></script>
+<script src="js/rate-tracker.js?v=20261221-212507"></script>
+<script src="js/investments.js?v=20261221-212507"></script>
+<script src="js/planning.js?v=20261221-212507"></script>
+<script src="js/claude-connector.js?v=20261221-212507"></script>
+<script src="js/summary.js?v=20261221-212507"></script>
+<script src="js/ui.js?v=20261221-212507"></script>
+<script src="js/tab-layout.js?v=20261221-212507"></script>
+<script src="js/context-menu.js?v=20261221-212507"></script>
+<script src="js/app.js?v=20261221-212507"></script>
 <script>
 // Every script must come from the same build. A half-updated set (some
 // copies still cached from the last version) reloads once; if it still

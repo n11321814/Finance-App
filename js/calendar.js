@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['calendar.js'] = '20261221-212507';
 // ================================================================
 // CALENDAR - a shared week view you set up by dragging.
 //   Drag on empty space      create an event (then type its title)
@@ -747,14 +747,24 @@ function calendarGoToday() {
 }
 
 // See the app the way your partner does: their calendar, their side of
-// the locks, only the pages they get. Nothing can be changed meanwhile.
-function calTogglePreview() {
+// the locks, only the pages they get. Her own pages (Dashboard, Income,
+// Expenses and so on) open from her data, and you can edit them. Calendar
+// and Shopping are look-only here.
+let calPreviewSwitching = false;
+async function calTogglePreview() {
+    if (calPreviewSwitching) return;
     const body = typeof document !== 'undefined' && document.body && document.body.classList ? document.body : null;
+    // Leaving: save her changes and put your own data back first
+    if (calPreviewAs && typeof partnerView !== 'undefined' && partnerView) {
+        calPreviewSwitching = true;
+        try { if (await stopPartnerView() === false) return; }
+        finally { calPreviewSwitching = false; }
+    }
     if (calPreviewAs) {
         calPreviewAs = null;
         if (body) {
             if (typeof memberMode === 'undefined' || !memberMode) body.classList.remove('member-mode');
-            body.classList.remove('previewing');
+            body.classList.remove('previewing', 'partner-pages-off', 'partner-loading');
         }
         const bar = document.getElementById('previewBar');
         if (bar && bar.remove) bar.remove();
@@ -762,24 +772,52 @@ function calTogglePreview() {
         const p = calPartner();
         calPreviewAs = { uid: p.uid, name: p.name };
         if (body) {
+            const loading = typeof canViewPartnerData === 'function' && canViewPartnerData();
             body.classList.add('member-mode', 'previewing');
+            // Her pages stay blank until her data is on screen
+            body.classList.add(loading ? 'partner-loading' : 'partner-pages-off');
             const bar = document.createElement('div');
             bar.id = 'previewBar';
             bar.className = 'preview-bar';
-            bar.innerHTML = `Viewing as ${escapeHtml(calFirstName(p.name))}: this is what they see. Nothing can be changed. <button onclick="calTogglePreview()">Stop</button>`;
+            bar.innerHTML = `Viewing as ${escapeHtml(calFirstName(p.name))}: this is what they see. Calendar and Shopping can't be changed. <button onclick="calTogglePreview()">Stop</button>`;
             body.prepend(bar);
-            // Stay put if she can see this page, otherwise go to the calendar
-            const active = document.querySelector('.tab.active');
-            const hers = active && ['calendar', 'shopping'].includes(active.dataset.tab);
-            const tab = document.querySelector('.tab[data-tab="calendar"]');
-            if (!hers && tab) tab.click();
+            if (!loading) calPreviewGoToHerPage();
         }
     }
     if (typeof shopPreviewLock === 'function') shopPreviewLock(!!calPreviewAs);
     calSelected = null;
     calCloseEditor(true);
     updateUI();
+    // Her own pages, from her data (once she's opened the app since sharing)
+    if (calPreviewAs && typeof canViewPartnerData === 'function' && canViewPartnerData()) {
+        calPreviewSwitching = true;
+        let opened = false;
+        try { opened = await startPartnerView(calPreviewAs); }
+        finally { calPreviewSwitching = false; }
+        if (!calPreviewAs) return;
+        if (body) { body.classList.toggle('partner-pages-off', !opened); body.classList.remove('partner-loading'); }
+        const bar = document.getElementById('previewBar');
+        const first = calFirstName((typeof partnerView !== 'undefined' && partnerView && partnerView.name) || calPreviewAs.name);
+        if (bar) bar.innerHTML = opened
+            ? `Viewing as ${escapeHtml(first)}. Her pages are hers: changes you make save to her data. Calendar and Shopping can't be changed. <button onclick="calTogglePreview()">Stop</button>`
+            : `Viewing as ${escapeHtml(first)}: this is what they see. Her own pages show once she's opened the app. Nothing can be changed. <button onclick="calTogglePreview()">Stop</button>`;
+        calPreviewGoToHerPage();
+        updateUI();
+    }
 }
+
+// Stay put if she has this page, otherwise go to the calendar
+function calPreviewGoToHerPage() {
+    if (typeof document === 'undefined' || !document.querySelector) return;
+    const active = document.querySelector('.tab.active');
+    const off = document.body && document.body.classList && document.body.classList.contains('partner-pages-off');
+    const hers = active && (off ? ['calendar', 'shopping'] : PARTNER_TABS).includes(active.dataset.tab);
+    const tab = document.querySelector('.tab[data-tab="calendar"]');
+    if (!hers && tab) tab.click();
+}
+
+// The pages your partner gets
+const PARTNER_TABS = ['dashboard', 'income', 'expenses', 'tax', 'networth', 'calendar', 'lists', 'shopping', 'investments', 'planning'];
 
 // The "View as" button at the bottom of the page list (whole app)
 function renderPreviewButton() {
@@ -862,6 +900,23 @@ function calComputeScale(grid) {
 
 const LOCK_ICON = '<svg class="ev-lock" viewBox="0 0 16 16" aria-label="Locked"><path fill="currentColor" d="M4 7V5a4 4 0 1 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 1 0-4 0v2z"/></svg>';
 
+// Routine payments due on a day (Expenses page), from the data on screen:
+// your own, or hers in her own app or while you View as her. Yours are
+// never shown in View as (her data isn't loaded then, so nothing shows).
+function calBillsOn(iso) {
+    if (typeof routineDates !== 'function') return [];
+    if (calPreviewAs && !(typeof partnerView !== 'undefined' && partnerView)) return [];
+    const idx = typeof routineIndex === 'function' ? routineIndex() : null;
+    const out = [];
+    (appData.routine || []).forEach(r => {
+        if (!routineDates(r, iso, iso).length) return;
+        const paid = !!(idx && idx.matched.get(`${r.id}|${iso}`));
+        if (!paid && r.done.includes(iso)) return;   // skipped
+        out.push({ name: r.name, amount: routineMine(r, routinePriceOn(r, iso)), paid });
+    });
+    return out;
+}
+
 function renderCalendar() {
     const grid = document.getElementById('calendarGrid');
     if (!grid) return;
@@ -895,8 +950,10 @@ function renderCalendar() {
     let headerCells = `<div class="calendar-header-cell corner"></div>`;
     days.forEach((d, i) => {
         const iso = toLocalISODate(d);
+        const bills = calBillsOn(iso);
+        const billTip = bills.map(b => `${b.name} $${b.amount.toFixed(2)}${b.paid ? ' (paid)' : ''}`).join('\n');
         headerCells += `<div class="calendar-header-cell ${iso === todayIso ? 'is-today' : ''} ${i >= 5 ? 'weekend' : ''}">
-            ${dayNames[i]}<span class="daynum">${d.getDate()}</span></div>`;
+            ${dayNames[i]}<span class="daynum">${d.getDate()}</span>${bills.length ? `<span class="cal-bill ${bills.every(b => b.paid) ? 'paid' : ''}" title="${escapeHtml('Due\n' + billTip)}">$${bills.length > 1 ? bills.length : ''}</span>` : ''}</div>`;
     });
 
     let timeAxis = `<div class="calendar-time-col" style="height:${gridHeight}px;">`;

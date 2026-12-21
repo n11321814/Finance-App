@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['expenses.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['expenses.js'] = '20261221-212507';
 // ================================================================
 // EXPENSES - Adding, editing, categories
 // ================================================================
@@ -147,7 +147,8 @@ function renderExpenses() {
         return `
         <div class="list-item" data-exp="${idx}" style="${isExcluded ? 'opacity:0.5;border-left:3px solid var(--red);' : ''}">
             <div class="left">
-                <span class="meta">${escapeHtml(e.date || '')}</span>
+                <input type="date" class="inline-edit expense-date-input meta" value="${escapeHtml(e.date || '')}" title="Date"
+                       onchange="updateExpense(${idx}, 'date', this.value)">
                 <select class="inline-edit expense-cat-select tag" onchange="updateExpense(${idx}, 'category', this.value)">${catOptions}</select>
                 <input type="text" class="inline-edit expense-desc-input" value="${escapeHtml(e.description || '')}" 
                        placeholder="Description" onchange="updateExpense(${idx}, 'description', this.value)">
@@ -200,6 +201,11 @@ function updateExpense(idx, field, value) {
     } else if (field === 'myShare') {
         const share = parseFloat(value);
         e.myShare = isFinite(share) ? Math.min(Math.max(share, 0), e.amount || 0) : Math.round((e.amount || 0) / 2 * 100) / 100;
+    } else if (field === 'date') {
+        // Only a full date (a cleared box keeps the old one)
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) { updateUI(); return; }
+        e.date = value;
+        if (!isInFY(value) && typeof setStatus === 'function') setStatus('That date is in another financial year, so it won\'t count in this year\'s figures', 'error');
     } else {
         appData.expenses[idx][field] = value;
     }

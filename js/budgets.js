@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['budgets.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['budgets.js'] = '20261221-212507';
 // ================================================================
 // BUDGETS - Budget management, tracking, cash flow
 // ================================================================
@@ -212,7 +212,9 @@ function renderCashFlowProjection() {
     const totalMonthlyBudget = getTotalMonthlyBudget();
     // Expenses whose category no longer exists still count, in their own column
     const unlisted = getUnlistedCategories();
-    const columns = [...categories, ...unlisted];
+    const routineCats = [...new Set((appData.routine || []).map(r => r.category))].filter(c => !categories.includes(c) && !unlisted.includes(c));
+    const columns = [...categories, ...unlisted, ...routineCats];
+    const everyday = getEverydayEstimate();
 
     const now = new Date();
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -246,14 +248,14 @@ function renderCashFlowProjection() {
         const incomeIsLogged = payEvents.some(e => e.actual && e.payDate.getFullYear() === year && e.payDate.getMonth() === m);
         const actualByCategory = sumExpensesByCategory(filtered.filter(e => inMonth(e.date)));
 
-        // Past months: what you actually spent. Current month: the larger of
-        // spend so far and budget, per category, because some bills land at
-        // the end of the month. Future months: budget.
+        // Past months: what you actually spent. This month and later: the
+        // expected cost (everyday spending plus routine payments due that
+        // month, see getMonthEstimate), never less than spent so far.
+        const estimate = isActual ? null : getMonthEstimate(year, m, everyday);
         const byCategory = {};
         columns.forEach(c => {
             const actual = actualByCategory[c] || 0;
-            const budget = budgets[c] || 0;
-            byCategory[c] = isActual ? actual : isCurrentMonth ? Math.max(actual, budget) : budget;
+            byCategory[c] = isActual ? actual : Math.max(actual, estimate.byCat[c] || 0);
         });
         const expenses = columns.reduce((s, c) => s + byCategory[c], 0);
         const surplus = incomeAfterTax - expenses;
@@ -268,9 +270,10 @@ function renderCashFlowProjection() {
         const cls = isActual || isCurrentMonth ? 'cfp-actual' : 'cfp-project';
         const incomeCls = incomeIsLogged ? 'cfp-actual' : 'cfp-project';
         const categoryCell = c => {
+            const bills = estimate ? (estimate.routinePart[c] || 0) : 0;
             const title = isCurrentMonth
-                ? `${c}: $${(actualByCategory[c] || 0).toFixed(0)} spent so far, $${(budgets[c] || 0).toFixed(0)} budgeted`
-                : `${c}${isActual ? ' (actual)' : ' (budget)'}`;
+                ? `${c}: $${(actualByCategory[c] || 0).toFixed(0)} spent so far, $${byCategory[c].toFixed(0)} expected${bills ? ` (bills $${bills.toFixed(0)})` : ''}`
+                : `${c}${isActual ? ' (actual)' : ` (expected${bills ? `, bills $${bills.toFixed(0)}` : ''})`}`;
             return `<td><span class="${cls}" title="${escapeHtml(title)}">${byCategory[c] ? money(byCategory[c]) : '–'}</span></td>`;
         };
 
@@ -332,7 +335,7 @@ function renderCashFlowProjection() {
             ${totalSurplus < 0 ? `<span style="color:var(--red);">⚠️ Reduce expenses by ${money(Math.abs(totalSurplus / 12))}/month</span>` : ''}
         </div>
         <div style="margin-top:6px;font-size:11px;color:var(--text-muted);">
-            Italic = projected. Past months show actual spending; the current month shows the larger of spending so far and budget for each category; future months show budget.
+            Italic = projected. Past months show actual spending. This month and later show expected spending, which is your average everyday spending plus routine payments in the month they're due.
         </div>
     `;
 }

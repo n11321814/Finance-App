@@ -1,7 +1,8 @@
 rules_version = '2';
 
 // Who can read and write what:
-//   users/{uid}, users/{uid}/years/{year}   your finances: your account only
+//   users/{uid}, users/{uid}/years/{year}   your finances: your account only,
+//                                           except a partner's (see below)
 //   shared/{owner}                          Shopping: the owner, plus the
 //                                           emails the owner has added
 //   members/{email}                         lets an added person find the
@@ -25,12 +26,57 @@ service cloud.firestore {
       return request.auth.token.email_verified == true ? request.auth.token.email.lower() : '';
     }
 
+    // ---- Partner pages ------------------------------------------------
+    // Someone the owner shares Shopping with (the partner) has her own
+    // finances in users/{her uid}. Her app writes partnerOwner (the owner's
+    // uid) and her email into users/{her uid}, which lets the owner see and
+    // edit her years. It only counts while:
+    //   - the owner still shares with that email (shared/{owner}.members)
+    //   - the email is her own sign-in email (checked when she writes it)
+    //   - her account doesn't share its own Shopping with anyone (an owner
+    //     is never anyone's partner, so the owner's finances can't be linked)
+    // She can never reach the owner's finances: users/{owner} has no
+    // partnerOwner, and only the owner's account can write it.
+    function sharedDoc(owner) { return /databases/$(database)/documents/shared/$(owner); }
+    function userDoc(uid) { return /databases/$(database)/documents/users/$(uid); }
+    // Shares its own Shopping with someone (an empty one from signing in
+    // before being added doesn't count)
+    function sharesWithSomeone(uid) {
+      return exists(sharedDoc(uid)) && get(sharedDoc(uid)).data.members.size() > 0;
+    }
+    function stillShared(owner, email) {
+      return exists(sharedDoc(owner)) && email is string && email != ''
+        && email in get(sharedDoc(owner)).data.members;
+    }
+    function isPartnerOwner(uid) {
+      return signedIn() && request.auth.uid != uid
+        && exists(userDoc(uid))
+        && get(userDoc(uid)).data.get('partnerOwner', '') == request.auth.uid
+        && !sharesWithSomeone(uid)
+        && stillShared(request.auth.uid, get(userDoc(uid)).data.get('email', ''));
+    }
+    // A write to your own users/{uid}: without partnerOwner it's always fine.
+    // With it, the owner must share with your own email, and you mustn't
+    // share your own Shopping.
+    function validPartnerLink(uid) {
+      let d = request.resource.data;
+      return !('partnerOwner' in d)
+        || (d.partnerOwner is string && d.partnerOwner != uid
+            && d.get('email', '') == myEmail()
+            && !sharesWithSomeone(uid)
+            && stillShared(d.partnerOwner, myEmail()));
+    }
+
     match /users/{uid} {
-      allow read, write: if isUser(uid);
+      allow read: if isUser(uid)
+        || (signedIn() && resource.data.partnerOwner == request.auth.uid);
+      allow create, update: if isUser(uid) && validPartnerLink(uid);
+      allow delete: if isUser(uid);
 
       match /years/{year} {
-        allow read, delete: if isUser(uid);
-        allow create, update: if isUser(uid)
+        allow read: if isUser(uid) || isPartnerOwner(uid);
+        allow delete: if isUser(uid);
+        allow create, update: if (isUser(uid) || isPartnerOwner(uid))
           && request.resource.data.json is string
           && request.resource.data.rev is int;
       }

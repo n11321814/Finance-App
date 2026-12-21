@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['claude-connector.js'] = '20261221-212507';
 // ================================================================
 // FROM CLAUDE - entries a Claude scheduled task sent through the
 // connector (see connector/README.md). They wait in your Firebase under
@@ -32,7 +32,7 @@ function startConnector() {
     if (!connectorAvailable()) return;
     connector.unsub = cloudStore.watchConnector({
         onConfig: cfg => { connector.config = cfg; syncConnectorNames(); renderClaudeTab(); },
-        onPending: list => { connector.pending = list; renderClaudeTab(); },
+        onPending: list => { connector.pending = list; clearSameSleep(); renderClaudeTab(); },
         onLog: list => { connector.log = list; renderClaudeTab(); cleanOldConnectorDocs(); },
         onError: e => { connector.error = (e && e.code) || 'error'; renderClaudeTab(); }
     });
@@ -51,7 +51,7 @@ function stopConnector() {
 // Job and category names the connector may use. Names only.
 function connectorNames() {
     return {
-        jobs: JOBS.map(j => j.name),
+        jobs: getJobs().map(j => j.name),
         categories: [...(appData.categories || DEFAULT_CATEGORIES)],
         calCategories: (calData().groups || []).filter(g => g.id !== 'sleep').map(g => g.name)
     };
@@ -142,7 +142,7 @@ function ccClaudeEvents(key) {
 }
 // The income shift Claude added for this job and day (this year's file)
 function ccClaudeIncomeShift(job, date) {
-    const j = JOBS.find(x => x.name === job);
+    const j = getJobs().find(x => x.name === job);
     if (!j) return null;
     for (const w of appData.income || []) {
         const sh = (w.shifts || []).find(x => x.claudeKey === ccShiftKey(job, date));
@@ -175,7 +175,7 @@ function pendingIssues(p) {
         if (fy !== openFy) blocking.push(`This is in FY ${connectorFyLabel(fy)}. Open that year to approve it.`);
     }
     if (p.type === 'shift') {
-        const job = JOBS.find(j => j.name === p.job);
+        const job = getJobs().find(j => j.name === p.job);
         if (!job) blocking.push(`No job called "${p.job}"`);
         else {
             const week = toLocalISODate(getWeekStartDate(p.date));
@@ -224,7 +224,7 @@ function pendingIssues(p) {
 // Put an approved entry into your data. Returns a short message.
 function applyPending(p) {
     if (p.type === 'shift') {
-        const job = JOBS.find(j => j.name === p.job);
+        const job = getJobs().find(j => j.name === p.job);
         const week = toLocalISODate(getWeekStartDate(p.date));
         let w = appData.income.find(x => x.date === week);
         if (!w) { w = { week: getWeekNumber(week), date: week, shifts: [] }; appData.income.push(w); }
@@ -337,6 +337,33 @@ async function decidePending(id, approve) {
     }
 }
 
+// A sleep item that matches what's already set for that day changes
+// nothing, so it's cleared without asking (once the calendar has loaded,
+// so it's compared with your real sleep times).
+function ccSleepUnchanged(p) {
+    if (p.type !== 'sleep') return false;
+    if (typeof calSync !== 'undefined' && calSync.owner && !calSync.state) return false;
+    const cur = calSleepFor(p.date, ccRealUid());
+    const wake = p.wake ? ccMin(p.wake) : cur.wake;
+    let bed = p.bed ? ccMin(p.bed) : cur.bed;
+    if (p.bed && bed < 240) bed += 1440;
+    return wake === cur.wake && bed === cur.bed;
+}
+
+function clearSameSleep() {
+    if (calPreviewing() || !connector.pending.length) return;
+    const same = connector.pending.filter(p => !connector.busy.has(p.id) && ccSleepUnchanged(p));
+    if (!same.length) return;
+    connector.pending = connector.pending.filter(p => !same.includes(p));
+    same.forEach(p => {
+        connector.busy.add(p.id);
+        cloudStore.decidePending(p.id, 'approved')
+            .catch(e => console.warn('Couldn\'t clear a sleep item that matched:', e))
+            .finally(() => connector.busy.delete(p.id));
+    });
+    setStatus(`${same.length} sleep item${same.length === 1 ? '' : 's'} from Claude already matched, so cleared`, 'success');
+}
+
 async function approveAllPending() {
     const ready = connector.pending.filter(p => !connector.busy.has(p.id) && !pendingIssues(p).blocking.length);
     if (!ready.length) return;
@@ -395,6 +422,7 @@ function pendingSummary(p) {
 }
 
 function renderClaudeTab() {
+    clearSameSleep();
     const badge = document.getElementById('claudeBadge');
     const waiting = connector.pending.length;
     if (badge) { badge.textContent = waiting ? String(waiting) : ''; badge.style.display = waiting ? '' : 'none'; }

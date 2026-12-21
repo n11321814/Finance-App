@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['data.js'] = '20261221-212507';
 // ================================================================
 // DATA MODEL
 // ================================================================
@@ -109,35 +109,29 @@ const DEFAULT_DATA = {
     // Weeks the app has added for you (so a deleted one isn't added back)
     incomeAutoAdded: [],
     expenses: [],
+    // Routine payments (see routine.js) and suggestions you said no to
+    routine: [],
+    routineIgnored: [],
     // What your partner pays you towards food, power, water and internet.
     // Taken off your costs, never counted as taxable income.
     partnerPayments: [],
     // Living in Home Cost counts from this date (a Monday)
     livingInHomeSince: '2026-11-16',
     categories: DEFAULT_CATEGORIES,
-    budgets: {
-        'Food': 400,
-        'Home': 5800,
-        'Car': 250,
-        'Other': 200,
-        'Phone': 20,
-        'Medical': 90
-    },
-    rates: { job1: 0, job2: 0, job3: 0 },
-    phRates: { job1: 0, job2: 0, job3: 0 },
+    // Monthly budget per category, set on the Expenses page (none to start)
+    budgets: {},
+    // Jobs you work, set up on the Income page: [{ id, name, colour, ph }]
+    jobs: [],
+    rates: {},
+    phRates: {},
     // Pay rises: { id, job: 1, from: 'YYYY-MM-DD', rate, phRate }. The week
     // containing `from` and every week after use the new rates.
     payRises: [],
-    // Per-job projection settings. Blank dates = no limit; expected hours
-    // of 0 = project from that job's logged average instead. Pay cycle
-    // (Thiess only - Avanale and Cinema are fixed, see JOBS): paid
-    // payLagDays after the Thu-Wed week ends (0 = the Wednesday itself);
-    // fortnightly cycles are lined up from payAnchor (any past payday).
-    jobSettings: {
-        job1: { startDate: '', endDate: '' },
-        job2: { startDate: '', endDate: '' },
-        job3: { startDate: '', endDate: '' }
-    },
+    // Per-job settings, by 'job' + id. Blank dates = no limit. Pay cycle:
+    // weekly (default) or fortnightly, paid payLagDays after the Thu-Wed
+    // week ends (0 = the Wednesday itself); fortnightly cycles are lined up
+    // from payAnchor (any past payday).
+    jobSettings: {},
     // Investments tab: holdings (symbol, shares, total paid in AUD), last
     // fetched prices and exchange rate, and daily portfolio value history
     investments: {
@@ -503,6 +497,9 @@ function buildNewYearData(old, newYear) {
         homeOfficeLog: [],
         categories: copy(old.categories),
         budgets: copy(old.budgets),
+        routine: copy(old.routine || []),
+        routineIgnored: copy(old.routineIgnored || []),
+        jobs: copy(old.jobs || []),
         rates: copy(old.rates),
         phRates: copy(old.phRates),
         payRises: copy(old.payRises || []),
@@ -548,6 +545,24 @@ function deepMergeDefaults(defaults, data) {
     return (data !== undefined && data !== null) ? data : defaults;
 }
 
+// The three jobs every file had before jobs could be set up (only used to
+// bring those older files across, see normalizeAppData)
+const LEGACY_JOBS = [
+    { id: 1, name: 'Avanale', colour: 'blue', ph: false },
+    { id: 2, name: 'Cinema', colour: 'purple', ph: true },
+    { id: 3, name: 'Thiess', colour: 'mint', ph: false }
+];
+
+function normalizeJobs(list) {
+    const seen = new Set();
+    return (Array.isArray(list) ? list : []).filter(j => j && Number.isInteger(Number(j.id)) && Number(j.id) > 0).map(j => ({
+        id: Number(j.id),
+        name: String(j.name || '').trim() || `Job ${j.id}`,
+        colour: String(j.colour || 'blue'),
+        ph: !!j.ph
+    })).filter(j => !seen.has(j.id) && seen.add(j.id));
+}
+
 function normalizeAppData(rawData) {
     const normalized = deepMergeDefaults(DEFAULT_DATA, (rawData && typeof rawData === 'object') ? rawData : {});
 
@@ -562,11 +577,26 @@ function normalizeAppData(rawData) {
         normalized.budgets = { ...rawData.budgets };
     }
 
-    // Every job is paid weekly on the Wednesday and projected from logged
-    // hours, so older pay-cycle and expected-hours settings are dropped
-    ['job1', 'job2', 'job3'].forEach(key => {
-        const s = normalized.jobSettings?.[key];
-        if (s) { delete s.payFrequency; delete s.payLagDays; delete s.payAnchor; delete s.expectedWeeklyHours; }
+    // Jobs. Files from before jobs could be set up had three fixed ones,
+    // all paid weekly on the Wednesday: they become normal jobs with the
+    // same ids, so every shift, rate and pay rise stays with its job. Their
+    // old pay-cycle settings were never used, so they're dropped.
+    if (!Array.isArray(rawData?.jobs)) {
+        const r = rawData || {};
+        const hadJobs = (Array.isArray(r.income) && r.income.length)
+            || Object.values(r.rates || {}).some(v => Number(v) > 0)
+            || (Array.isArray(r.payRises) && r.payRises.length);
+        normalized.jobs = hadJobs ? LEGACY_JOBS.map(j => ({ ...j })) : [];
+        if (hadJobs) {
+            ['job1', 'job2', 'job3'].forEach(key => {
+                const st = normalized.jobSettings?.[key];
+                if (st) { delete st.payFrequency; delete st.payLagDays; delete st.payAnchor; delete st.expectedWeeklyHours; }
+            });
+        }
+    }
+    normalized.jobs = normalizeJobs(normalized.jobs);
+    ['rates', 'phRates', 'jobSettings'].forEach(k => {
+        if (!normalized[k] || typeof normalized[k] !== 'object' || Array.isArray(normalized[k])) normalized[k] = {};
     });
 
     // Holdings are purchases ("lots") with a US$ price paid per share and a
@@ -605,6 +635,8 @@ function normalizeAppData(rawData) {
         split: !!e.split,
         myShare: e.split && e.myShare !== null && e.myShare !== undefined && e.myShare !== '' ? toNumber(e.myShare) : null
     }));
+    normalized.routine = normalizeRoutine(normalized.routine);
+    normalized.routineIgnored = (Array.isArray(normalized.routineIgnored) ? normalized.routineIgnored : []).filter(k => typeof k === 'string');
     normalized.payRises = (Array.isArray(normalized.payRises) ? normalized.payRises : [])
         .filter(r => r && r.from && /^\d{4}-\d{2}-\d{2}$/.test(String(r.from)))
         .map(r => ({ id: r.id || genId(), job: Number(r.job) || 1, from: String(r.from), rate: toNumber(r.rate), phRate: toNumber(r.phRate) }));

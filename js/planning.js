@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['planning.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['planning.js'] = '20261221-212507';
 // ================================================================
 // PLANNING - when you can afford big purchases, and roughly how much a
 // bank would lend you. Everything is worked out from data the app
@@ -138,7 +138,7 @@ function getCurrentYearlyIncome() {
     const today = toLocalISODate();
     let total = 0;
     const notStarted = [];
-    JOBS.forEach(job => {
+    getJobs().forEach(job => {
         const s = getJobSettings(job.id);
         if (s.startDate && s.startDate > today) { notStarted.push(job.name); return; }
         if (s.endDate && s.endDate < today) return;

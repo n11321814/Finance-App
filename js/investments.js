@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['investments.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['investments.js'] = '20261221-212507';
 // ================================================================
 // INVESTMENTS - US share purchases valued in AUD from live prices.
 //

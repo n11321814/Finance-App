@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['income.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['income.js'] = '20261221-212507';
 // ================================================================
 // INCOME - Hours, rates, shifts, public holiday support
 // ================================================================
@@ -32,28 +32,38 @@ function getThursdayThisWeek() {
 }
 
 // ================================================================
-// JOBS
-// Names and colours live here; rates and projection settings travel
-// with the data file (appData.rates / phRates / jobSettings).
+// Jobs, set up on the Income page. Nothing about them is fixed in code.
+// appData.jobs: [{ id, name, colour, ph }]. Rates, pay rises and each
+// job's dates and pay cycle are kept by id ('job' + id) in appData.rates,
+// phRates, payRises and jobSettings.
 // ================================================================
 
-// fixedPay: a job's pay day is a fixed rule rather than a setting.
-// Avanale and Cinema both pay weekly on the Wednesday that ends each
-// Thursday-Wednesday week.
-const WEDNESDAY_WEEKLY = { payFrequency: 'weekly', payLagDays: 0 };
-const JOBS = [
-    { id: 1, name: 'Avanale', btnClass: 'avanale', chipClass: 'chip-job1', fixedPay: WEDNESDAY_WEEKLY },
-    { id: 2, name: 'Cinema', btnClass: 'cinema', chipClass: 'chip-job2', fixedPay: WEDNESDAY_WEEKLY, ph: true },
-    { id: 3, name: 'Thiess', btnClass: 'theiss', chipClass: 'chip-job3', fixedPay: WEDNESDAY_WEEKLY }
-];
+// Colours a job can have. No pinks, and no green, amber or red (they mean
+// good, warning and bad).
+const JOB_COLOURS = {
+    blue: '#3080ff', purple: '#a78bfa', mint: '#00d9a3', cyan: '#22d3ee',
+    orange: '#fb923c', yellow: '#facc15', indigo: '#818cf8', slate: '#94a3b8'
+};
+
+function getJobs(data = appData) {
+    return (data && Array.isArray(data.jobs)) ? data.jobs : [];
+}
+
+function getJob(jobId) {
+    return getJobs().find(j => j.id === Number(jobId)) || null;
+}
+
+function jobColour(job) {
+    return JOB_COLOURS[job && job.colour] || JOB_COLOURS.blue;
+}
 
 function getJobSettings(jobId) {
     return appData.jobSettings?.['job' + jobId] || { startDate: '', endDate: '' };
 }
 
-// Only the cinema pays public holiday rates
+// Public holiday rates only at jobs set up with them
 function jobHasPh(jobId) {
-    return !!JOBS.find(j => j.id === Number(jobId))?.ph;
+    return !!getJob(jobId)?.ph;
 }
 
 // A week runs Thursday - Wednesday; the job counts for that week if any
@@ -155,8 +165,7 @@ function getFYThursdays() {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function getPayDate(jobId, weekStart) {
-    const job = JOBS.find(j => j.id === Number(jobId));
-    const s = job && job.fixedPay ? job.fixedPay : getJobSettings(jobId);
+    const s = getJobSettings(jobId);
     const thursday = typeof weekStart === 'string' ? parseLocalDate(weekStart) : weekStart;
     const lag = s.payLagDays === undefined || s.payLagDays === null ? 0 : s.payLagDays;
     const earliest = new Date(thursday.getFullYear(), thursday.getMonth(), thursday.getDate() + 6 + lag);
@@ -188,12 +197,12 @@ function getPayEvents() {
     });
 
     const averages = {};
-    JOBS.forEach(job => { averages[job.id] = getJobAverages(job.id); });
+    getJobs().forEach(job => { averages[job.id] = getJobAverages(job.id); });
     const thisWeek = getThursdayThisWeek();
     getFYThursdays().forEach(thursday => {
         if (thursday < thisWeek) return;
         const weekKey = toLocalISODate(thursday);
-        JOBS.forEach(job => {
+        getJobs().forEach(job => {
             if (loggedJobWeeks.has(`${weekKey}|${job.id}`)) return;
             const amount = expectedWeeklyPay(job.id, thursday, averages[job.id]) * jobWeekFraction(job.id, thursday);
             if (amount > 0) {
@@ -216,7 +225,7 @@ function sumPaidInMonth(events, year, month) {
 function getFYIncomeProjection() {
     const fyEvents = getPayEvents().filter(e => e.payDate >= FY_START && e.payDate <= FY_END);
     const byJob = {};
-    JOBS.forEach(job => { byJob[job.id] = 0; });
+    getJobs().forEach(job => { byJob[job.id] = 0; });
     let actualToDate = 0, projectedRemaining = 0;
     fyEvents.forEach(e => {
         byJob[e.jobId] = (byJob[e.jobId] || 0) + e.amount;
@@ -239,21 +248,108 @@ function getRatePeriods(jobId) {
     return { periods, current };
 }
 
+// One card per job: name, colour, rate (with pay rises), public holiday
+// rate, dates and pay cycle. Then a box to add another job.
 function renderRates() {
-    JOBS.forEach(job => {
-        const { periods, current } = getRatePeriods(job.id);
+    const box = document.getElementById('rateCards');
+    if (!box) return;
+    const jobs = getJobs();
+    const used = new Set((appData.income || []).flatMap(w => (w.shifts || []).map(sh => sh.job)));
+    const colourOptions = sel => Object.keys(JOB_COLOURS).map(c => `<option value="${c}" ${c === sel ? 'selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('');
+    box.innerHTML = jobs.map(job => {
+        const id = job.id;
+        const { periods, current } = getRatePeriods(id);
         const cur = periods[current];
-        document.getElementById('rateJob' + job.id).value = cur.rate || 0;
-        const ph = document.getElementById('phRateJob' + job.id);
-        if (ph) ph.value = cur.phRate || 0;
-        const since = document.getElementById('rateSinceJob' + job.id);
-        if (since) since.innerHTML = cur.from
-            ? `Since ${calShortDate(cur.from)} <button class="link-btn" onclick="deletePayRise('${escapeHtml(cur.id)}')" title="Remove this pay rise">undo</button>` : '';
-        renderPayRises(job.id);
-    });
-    const thiess = getJobSettings(3);
-    document.getElementById('job3Start').value = thiess.startDate || '';
-    document.getElementById('job3End').value = thiess.endDate || '';
+        const st = getJobSettings(id);
+        const freq = st.payFrequency === 'fortnightly' ? 'fortnightly' : 'weekly';
+        return `
+        <div class="rate-card job-card" style="--job:${jobColour(job)};">
+            <div class="job-card-head">
+                <input class="inline-edit job-name-input" value="${escapeHtml(job.name)}" onchange="updateJob(${id}, 'name', this.value)" title="Job name" />
+                <select class="job-colour-select" onchange="updateJob(${id}, 'colour', this.value)" title="Colour">${colourOptions(job.colour)}</select>
+                <button class="delete-btn" onclick="removeJob(${id})" title="${used.has(id) ? 'Has shifts logged. Set an end date instead' : 'Remove this job'}">✕</button>
+            </div>
+            <input class="rate-input" id="rateJob${id}" type="number" step="0.01" value="${cur.rate || 0}" onchange="setCurrentRate(${id}, 'rate', this.value)" title="Hourly rate" />
+            <div class="rate-since" id="rateSinceJob${id}">${cur.from ? `Since ${calShortDate(cur.from)} <button class="link-btn" onclick="deletePayRise('${escapeHtml(cur.id)}')" title="Remove this pay rise">undo</button>` : ''}</div>
+            <div class="ph-rate-row">
+                <label class="job-ph-toggle"><input type="checkbox" ${job.ph ? 'checked' : ''} onchange="updateJob(${id}, 'ph', this.checked)" /> PH rate</label>
+                ${job.ph ? `<input class="rate-input" id="phRateJob${id}" type="number" step="0.01" value="${cur.phRate || 0}" onchange="setCurrentRate(${id}, 'ph', this.value)" style="color:var(--amber);" />` : ''}
+            </div>
+            <div class="ph-rate-row"><label>Starts</label><input class="rate-input" type="date" value="${st.startDate || ''}" onchange="updateJobSetting(${id}, 'startDate', this.value)" /></div>
+            <div class="ph-rate-row"><label>Ends</label><input class="rate-input" type="date" value="${st.endDate || ''}" onchange="updateJobSetting(${id}, 'endDate', this.value)" /></div>
+            <div class="ph-rate-row"><label>Paid</label>
+                <select class="rate-input" onchange="updateJobSetting(${id}, 'payFrequency', this.value)">
+                    <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>Weekly</option>
+                    <option value="fortnightly" ${freq === 'fortnightly' ? 'selected' : ''}>Fortnightly</option>
+                </select></div>
+            <div class="ph-rate-row" title="Days after the week ends (Wednesday) that pay lands. 0 is the Wednesday."><label>Days after</label>
+                <input class="rate-input" type="number" min="0" max="30" step="1" value="${Number(st.payLagDays) || 0}" onchange="updateJobSetting(${id}, 'payLagDays', this.value)" /></div>
+            ${freq === 'fortnightly' ? `<div class="ph-rate-row" title="Any past payday, so the fortnights line up"><label>A payday</label>
+                <input class="rate-input" type="date" value="${st.payAnchor || ''}" onchange="updateJobSetting(${id}, 'payAnchor', this.value)" /></div>` : ''}
+            <div class="pay-rises" id="payRisesJob${id}"></div>
+        </div>`;
+    }).join('') + `
+        <div class="rate-card job-add-card">
+            <input class="inline-edit" id="newJobName" placeholder="Job name" onkeydown="if(event.key==='Enter'){event.preventDefault();addJob();}" />
+            <button class="btn btn-primary btn-sm" onclick="addJob()">+ Add job</button>
+            ${jobs.length ? '' : '<div class="rate-since" style="display:block;">Add each job you work. Shifts, pay and tax use them.</div>'}
+        </div>`;
+    jobs.forEach(job => renderPayRises(job.id));
+}
+
+function addJob() {
+    const box = document.getElementById('newJobName');
+    const name = String((box && box.value) || '').trim();
+    if (!name) { if (box && box.focus) box.focus(); return; }
+    const jobs = getJobs();
+    const id = jobs.reduce((m, j) => Math.max(m, j.id), 0) + 1;
+    const taken = new Set(jobs.map(j => j.colour));
+    const colour = Object.keys(JOB_COLOURS).find(c => !taken.has(c)) || 'blue';
+    appData.jobs = [...jobs, { id, name, colour, ph: false }];
+    ['rates', 'phRates', 'jobSettings'].forEach(k => { appData[k] = appData[k] || {}; });
+    appData.rates['job' + id] = appData.rates['job' + id] || 0;
+    appData.phRates['job' + id] = appData.phRates['job' + id] || 0;
+    appData.jobSettings['job' + id] = appData.jobSettings['job' + id] || { startDate: '', endDate: '' };
+    if (box) box.value = '';
+    updateUI();
+}
+
+function updateJob(jobId, field, value) {
+    const job = getJob(jobId);
+    if (!job) return;
+    if (field === 'name') {
+        const name = String(value).trim();
+        if (name) job.name = name;
+    } else if (field === 'colour') {
+        if (JOB_COLOURS[value]) job.colour = value;
+    } else if (field === 'ph') {
+        job.ph = !!value;
+    }
+    updateUI();
+}
+
+// Start and end dates, and the pay cycle
+function updateJobSetting(jobId, field, value) {
+    appData.jobSettings = appData.jobSettings || {};
+    const key = 'job' + jobId;
+    const st = appData.jobSettings[key] = { startDate: '', endDate: '', ...(appData.jobSettings[key] || {}) };
+    if (field === 'payLagDays') st.payLagDays = Math.max(0, Math.min(30, Math.round(Number(value) || 0)));
+    else if (field === 'payFrequency') st.payFrequency = value === 'fortnightly' ? 'fortnightly' : 'weekly';
+    else if (['startDate', 'endDate', 'payAnchor'].includes(field)) st[field] = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+    updateUI();
+}
+
+// A job with shifts logged keeps its history: end it instead
+function removeJob(jobId) {
+    const job = getJob(jobId);
+    if (!job) return;
+    const used = (appData.income || []).some(w => (w.shifts || []).some(sh => sh.job === job.id));
+    if (used) return alert(`${job.name} has shifts logged, so it stays. Set an end date and it stops showing in new weeks.`);
+    if (!confirm(`Remove ${job.name}?`)) return;
+    appData.jobs = getJobs().filter(j => j.id !== job.id);
+    appData.payRises = (appData.payRises || []).filter(r => Number(r.job) !== job.id);
+    ['rates', 'phRates', 'jobSettings'].forEach(k => { if (appData[k]) delete appData[k]['job' + job.id]; });
+    updateUI();
 }
 
 function calShortDate(iso) {
@@ -326,7 +422,9 @@ function setCurrentRate(jobId, field, value) {
     const { periods, current } = getRatePeriods(jobId);
     const cur = periods[current];
     if (cur.id === 'base') {
-        appData[field === 'ph' ? 'phRates' : 'rates']['job' + jobId] = n;
+        const k = field === 'ph' ? 'phRates' : 'rates';
+        appData[k] = appData[k] || {};
+        appData[k]['job' + jobId] = n;
     } else {
         const r = appData.payRises.find(x => x.id === cur.id);
         if (field === 'ph') r.phRate = n; else { r.rate = n; if (!jobHasPh(jobId)) r.phRate = n; }
@@ -334,17 +432,8 @@ function setCurrentRate(jobId, field, value) {
     updateUI();
 }
 
-function updateJobDates() {
-    appData.jobSettings.job3 = {
-        ...appData.jobSettings.job3,
-        startDate: document.getElementById('job3Start').value || '',
-        endDate: document.getElementById('job3End').value || ''
-    };
-    updateUI();
-}
-
 // Older name kept for anything still calling it
-function updateRates() { updateJobDates(); }
+function updateRates() { updateUI(); }
 
 // ================================================================
 // ADD EMPTY WEEK
@@ -544,7 +633,7 @@ function shiftChipHtml(s, weekIdx, job) {
     const ph = jobHasPh(job.id);
     return `
         <span class="shift-chip ${s.ph ? 'ph' : ''}" data-week="${weekIdx}" data-shift="${escapeHtml(s.id)}">
-            <input type="number" step="0.25" min="0" value="${s.hours}" aria-label="${job.name} hours" id="shiftHours_${escapeHtml(s.id)}"
+            <input type="number" step="0.25" min="0" value="${s.hours}" aria-label="${escapeHtml(job.name)} hours" id="shiftHours_${escapeHtml(s.id)}"
                    onchange="updateWeekShift(${weekIdx}, '${s.id}', this.value)" onkeydown="if(event.key==='Enter')this.blur()" />
             ${ph ? `<button class="shift-ph ${s.ph ? 'on' : ''}" onclick="toggleShiftPH(${weekIdx}, '${s.id}')" title="Public holiday rate">PH</button>` : ''}
             <button class="shift-x" onclick="deleteWeekShift(${weekIdx}, '${s.id}')" title="Remove">✕</button>
@@ -586,14 +675,14 @@ function renderIncome() {
         const notThu = parseLocalDate(w.date).getDay() !== 4;
 
         // A job shows if it was active that week, or already has shifts
-        const rows = JOBS.map(job => {
+        const rows = getJobs().map(job => {
             const js = shifts.filter(sh => sh.job === job.id);
             return { job, js, hours: js.reduce((t, sh) => t + sh.hours, 0), pay: js.reduce((t, sh) => t + shiftPay(sh, w.date), 0) };
         }).filter(({ job, js }) => js.length || isJobActiveInWeek(job.id, w.date));
 
         const rowHtml = ({ job, js, hours, pay }) => `
-            <div class="shift-row job${job.id}">
-                <div class="shift-row-name">${job.name}</div>
+            <div class="shift-row job${job.id}" style="--job:${jobColour(job)};">
+                <div class="shift-row-name">${escapeHtml(job.name)}</div>
                 <div class="shift-row-chips">
                     ${js.map(sh => shiftChipHtml(sh, idx, job)).join('')}
                     <input class="shift-add" type="text" inputmode="decimal" enterkeyhint="enter" id="shiftInput_${idx}_${job.id}" placeholder="+ hrs"
@@ -654,7 +743,7 @@ function getIncomeStats() {
     const phExtra = ph.reduce((t, x) => t + x.pay - jobRate(x.job, x.week, false) * x.hours, 0);
     const projection = getFYIncomeProjection();
 
-    const jobs = JOBS.map(job => {
+    const jobs = getJobs().map(job => {
         const js = all.filter(x => x.job === job.id);
         const jDates = [...new Set(js.map(x => x.week))];
         const jHours = sum(js, 'hours'), jPay = sum(js, 'pay');
@@ -713,7 +802,7 @@ function renderIncomeSummary() {
         </div>
         <div class="job-stats">
             ${st.jobs.map(j => `
-                <div class="job-stat job${j.job.id}">
+                <div class="job-stat job${j.job.id}" style="--job:${jobColour(j.job)};">
                     <div class="job-stat-head"><span>${escapeHtml(j.job.name)}</span><span class="private">${Math.round(j.share * 100)}% of pay</span></div>
                     ${row('Pay so far', $(j.pay))}
                     ${row('Hours', h(j.hours))}

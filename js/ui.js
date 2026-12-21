@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['ui.js'] = '20261221-212507';
 // ================================================================
 // UI UPDATE - Orchestrates all rendering
 // ================================================================
@@ -16,6 +16,7 @@ function updateUI() {
     try { renderPartnerPayments(); } catch(e) { console.warn('renderPartnerPayments failed:', e); }
     try { renderCategoryList(); } catch(e) { console.warn('renderCategoryList failed:', e); }
     try { populateCategorySelect(); } catch(e) { console.warn('populateCategorySelect failed:', e); }
+    try { renderRoutineCards(); } catch(e) { console.warn('renderRoutineCards failed:', e); }
     try { renderBudgetInput(); } catch(e) { console.warn('renderBudgetInput failed:', e); }
     try { renderMonthlyBudgetHistory(); } catch(e) { console.warn('renderMonthlyBudgetHistory failed:', e); }
     try { renderExpenseSummary(); } catch(e) { console.warn('renderExpenseSummary failed:', e); }

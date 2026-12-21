@@ -35,13 +35,16 @@ In Firebase open **Authentication > Settings > Authorized domains**, click **Add
 
 From then on the app saves to your account automatically. **Backup** downloads the year on screen as an Excel file you can open and read, so you can keep copies in OneDrive. **Import** restores those Excel backups (and still accepts the older JSON files). Changes made to a backup in Excel aren't imported.
 
-## Sharing Shopping with someone
+## Sharing with your partner
 
-Shopping and the Calendar are stored separately from your finances so you can share them. People you add sign in with their own Google account and see only the Shopping and Calendar tabs. The database rules stop them reading your finances, not just the screen. On the calendar, each person's entries are locked to everyone else until the person who made them ticks "Let others change this".
+Shopping and the Calendar are stored separately from your finances so you can share them. The person you add signs in with their own Google account. They get the shared Shopping and Calendar, plus their own Dashboard, Income, Expenses, Lists, Net Worth, Investments, Planning and Tax pages with their own data. They don't get Home, Home Loans or From Claude. They set up their own jobs on the Income page. The database rules stop them reading your finances, not just the screen. On the calendar, each person's entries are locked to everyone else until the person who made them ticks "Let others change this".
 
-1. If you published the rules before November 2026, publish them again: open **Firestore > Rules**, replace everything with the contents of `firestore.rules`, and click **Publish**.
+1. If you published the rules before 21 December 2026, publish them again: open **Firestore > Rules**, replace everything with the contents of `firestore.rules`, and click **Publish**.
 2. In the app open the **Shopping** tab, scroll to **Sharing**, enter their Gmail address and press **Share**.
-3. They open the same site and click **Sign in with Google**. They land straight on the shared Shopping tab.
+3. They open the same site and click **Sign in with Google**. The first time, the app asks whether you can see and edit their pages. If they say yes, the bottom of their page list says so.
+4. Press **View as** at the bottom of your page list to see the app the way they do. Their own pages open from their data and you can edit them. Changes save to their data, and your own data comes back when you press **Stop**. Calendar and Shopping can't be changed while viewing.
+
+You can only open their pages while you share with them. Press **Remove** under Sharing and that stops straight away.
 
 Changes save a moment after they're made and appear on the other person's screen straight away. If you both change something at the same moment, both changes are kept. Press **Remove** under Sharing to stop sharing.
 
@@ -52,10 +55,13 @@ To check the rules (optional), open **Firestore > Rules > Rules Playground**, ti
 | get | `users/YOUR-UID/years/2026` | a different uid | Denied |
 | get | `shared/YOUR-UID` | your uid | Allowed |
 | get | `members/someone@gmail.com` | a uid with email someone@gmail.com (provider google.com) | Allowed |
+| get | `users/YOUR-UID/years/2026` | your partner's uid | Denied |
+
+The full rules tests run on Google's emulator with `npm run test:rules` in the `connector` folder (needs Java 25). `test/partner-rules.test.mjs` covers the partner pages.
 
 ## Optional: lock the project to your account
 
-The rules already stop anyone seeing your data. Anyone else who signs in would only get their own empty space in your project. To block other accounts completely, change the `signedIn()` function in `firestore.rules` to list the accounts allowed to use the app (yours and anyone you share with):
+The rules already stop anyone seeing your data. Anyone else who signs in would only get their own empty space in your project. Locking it down also means nobody else can ever pretend to share with your partner. To block other accounts completely, change the `signedIn()` function in `firestore.rules` to list the accounts allowed to use the app (yours and anyone you share with):
 
 ```
 function signedIn() {

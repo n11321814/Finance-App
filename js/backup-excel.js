@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['backup-excel.js'] = '20261221-212507';
 // ================================================================
 // BACKUP (EXCEL) - the year on screen as a spreadsheet: readable
 // sheets, one per area, plus a hidden "Data" sheet holding everything
@@ -34,7 +34,7 @@ function buildFinanceWorkbook(Excel, data) {
     const date = s => (s ? asExcel(parseLocalDate(s)) : null);
     const stamp = iso => (iso ? asExcel(new Date(iso)) : null);
     const fy = data.financialYear;
-    const jobName = id => (typeof JOBS !== 'undefined' && JOBS.find(j => j.id === Number(id))?.name) || `Job ${id}`;
+    const jobName = id => (typeof getJobs === 'function' && getJobs().find(j => j.id === Number(id))?.name) || `Job ${id}`;
 
     // Summary
     const sum = sheet('Summary', [['Item', 34], ['Value', 18]]);

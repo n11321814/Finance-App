@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['file.js'] = '20261221-212507';
 // ================================================================
 // STORAGE - Your data in Firebase (Firestore), behind Google sign-in.
 //
@@ -12,7 +12,11 @@
 
 // The backend. Tests swap this for a fake with the same methods.
 let cloudStore = null;
-let memberMode = false;            // signed in as someone shopping is shared with (no finances)
+// Where the years on screen are read and saved: your own (cloudStore),
+// or your partner's while you View as her (see startPartnerView)
+let yearStore = null;
+function ys() { return yearStore || cloudStore; }
+let memberMode = false;            // signed in as someone the owner shares with: own finances, plus the shared Shopping and Calendar
 let legacyShopping = null;         // shopping data found in an older year file
 let signedInUser = null;           // { uid, email, name } once signed in
 let currentYear = null;            // FY start year on screen
@@ -25,9 +29,9 @@ function isFirebaseConfigured() {
     return typeof FIREBASE_CONFIG === 'object' && FIREBASE_CONFIG.apiKey && !/PASTE/.test(FIREBASE_CONFIG.apiKey);
 }
 
-function makeFirestoreStore(uid, name = '') {
-    const db = firebase.firestore();
-    const sharedRef = owner => db.collection('shared').doc(owner);
+// One person's years: users/{uid}/years/{year}. Used for your own, and
+// for your partner's while you View as her (the rules check you may).
+function makeYearStore(db, uid, { ownUser = true } = {}) {
     const userRef = db.collection('users').doc(uid);
     const yearRef = year => userRef.collection('years').doc(String(year));
     return {
@@ -35,8 +39,9 @@ function makeFirestoreStore(uid, name = '') {
             const snap = await userRef.get();
             return snap.exists ? snap.data() : null;
         },
+        // Only your own "last year open" is remembered
         async setCurrentYear(year) {
-            await userRef.set({ currentYear: year }, { merge: true });
+            if (ownUser) await userRef.set({ currentYear: year }, { merge: true });
         },
         async listYears() {
             const snap = await userRef.collection('years').get();
@@ -49,6 +54,30 @@ function makeFirestoreStore(uid, name = '') {
         async getYearRev(year) {
             const snap = await yearRef(year).get();
             return snap.exists ? (snap.data().rev || 0) : 0;
+        },
+    };
+}
+
+function makeFirestoreStore(uid, name = '') {
+    const db = firebase.firestore();
+    const sharedRef = owner => db.collection('shared').doc(owner);
+    const userRef = db.collection('users').doc(uid);
+    return {
+        ...makeYearStore(db, uid),
+        // Your partner's years, while you View as her
+        forUser(otherUid) { return makeYearStore(db, otherUid, { ownUser: false }); },
+        // Partner: let the person who shares with you see and edit your
+        // pages (they must still be sharing with you, see firestore.rules)
+        async linkPartner(owner, ownerName = '') {
+            await userRef.set({ partnerOwner: owner, partnerOwnerName: ownerName, email: (firebase.auth().currentUser?.email || '').toLowerCase(), name }, { merge: true });
+        },
+        async unlinkPartner() {
+            await userRef.update({ partnerOwner: firebase.firestore.FieldValue.delete(), partnerOwnerName: firebase.firestore.FieldValue.delete() });
+        },
+        // Owner: the people who've linked their pages to you
+        async findPartners() {
+            const snap = await db.collection('users').where('partnerOwner', '==', uid).get();
+            return snap.docs.map(d => ({ uid: d.id, name: d.data().name || '', email: d.data().email || '' }));
         },
         // Shared shopping (see shared-shopping.js)
         async getShared(owner) {
@@ -179,10 +208,16 @@ function initCloud() {
         signedInUser = { uid: user.uid, email: user.email, name: user.displayName };
         cloudStore = makeFirestoreStore(user.uid, user.displayName || user.email);
         hideSignIn();
-        // Someone has shared with this account: Shopping and Calendar only
+        yearStore = null;
+        // Someone shares with this account: their Shopping and Calendar,
+        // plus this account's own finances. An account that shares its own
+        // Shopping with someone is always an owner.
         let share = null;
-        try { share = await cloudStore.getMembership(user.email); } catch (e) { console.warn('Sharing check failed:', e); }
-        if (share) await enterMemberMode(share);
+        try {
+            share = await cloudStore.getMembership(user.email);
+            if (share && share.owner !== user.uid && ((await cloudStore.getShared(user.uid))?.members || []).length) share = null;
+        } catch (e) { console.warn('Sharing check failed:', e); }
+        if (share && share.owner !== user.uid) await enterMemberMode(share);
         else await openStartYear();
     });
 }
@@ -202,9 +237,10 @@ async function signIn() {
 }
 
 async function signOut() {
+    if (typeof calPreviewAs !== 'undefined' && calPreviewAs) await calTogglePreview();
     if (shoppingHasUnsaved()) await saveSharedShopping();
     if (calendarHasUnsaved()) await saveSharedCalendar();
-    if (!memberMode && hasUnsavedChanges() && !(await saveData())) {
+    if (hasUnsavedChanges() && !(await saveData())) {
         if (!confirm('Your latest changes aren\'t saved. Sign out anyway and lose them?')) return;
     }
     markClean();
@@ -213,6 +249,8 @@ async function signOut() {
     stopConnector();
     shoppingState = null;
     memberMode = false;
+    yearStore = null;
+    renderPartnerNote(null);
     document.body?.classList.remove('member-mode');
     await firebase.auth().signOut();
     appData = normalizeAppData(DEFAULT_DATA);
@@ -241,26 +279,33 @@ function hideSignIn() {
 // OPEN A YEAR
 // ================================================================
 
-// After sign-in: the year you were last working in, or this FY
-async function openStartYear() {
+// After sign-in: the year you were last working in, or this FY. With a
+// share (your partner's), Shopping and Calendar are theirs, shared.
+async function openStartYear(share = null) {
     setStatus('Loading…', '');
     try {
-        const user = await cloudStore.getUser();
+        const user = await ys().getUser();
+        // No longer shared with: take the link to your pages away
+        if (!share && user?.partnerOwner && cloudStore.unlinkPartner) {
+            try { await cloudStore.unlinkPartner(); } catch (e) { console.warn('Unlink failed:', e); }
+        }
         const year = user?.currentYear ?? getCurrentFinancialYear().start.getFullYear();
         const found = await openYear(year);
         try {
-            await startSharedShopping(signedInUser?.uid || 'me', { ownerName: signedInUser?.name || signedInUser?.email || '', legacyShopping });
+            if (share) await startSharedShopping(share.owner, { member: true, ownerName: share.ownerName || '' });
+            else await startSharedShopping(signedInUser?.uid || 'me', { ownerName: signedInUser?.name || signedInUser?.email || '', legacyShopping });
         } catch (e) {
             console.warn('Shopping load failed:', e);
             setStatus('Couldn\'t load Shopping: ' + e.message, 'error');
         }
         try {
-            await startSharedCalendar(signedInUser?.uid || 'me');
+            if (share) await startSharedCalendar(share.owner, { member: true });
+            else await startSharedCalendar(signedInUser?.uid || 'me');
         } catch (e) {
             console.warn('Calendar load failed:', e);
             setStatus('Couldn\'t load the calendar: ' + e.message, 'error');
         }
-        try { startConnector(); } catch (e) { console.warn('Claude connector failed to start:', e); }
+        if (!share) { try { startConnector(); } catch (e) { console.warn('Claude connector failed to start:', e); } }
         if (!found) setStatus('No data yet - Import your file, or just start entering', '');
     } catch (e) {
         console.error('Load failed:', e);
@@ -270,7 +315,7 @@ async function openStartYear() {
 
 // Shows one financial year. Returns false if it has no saved data yet.
 async function openYear(year) {
-    const doc = await cloudStore.getYear(year);
+    const doc = await ys().getYear(year);
     appData = normalizeAppData(doc ? JSON.parse(doc.json) : { ...DEFAULT_DATA, financialYear: year });
     // Older files carried Shopping; it now lives in the shared document
     if (appData.shopping) { legacyShopping = legacyShopping || appData.shopping; delete appData.shopping; }
@@ -279,6 +324,8 @@ async function openYear(year) {
     markCleanAfterRender = true;
     updateUI();
     await renderYearPicker();
+    otherYears = {}; otherYearsStamp++;
+    loadOtherYears();
     if (doc) setStatus('Loaded', '');
     return !!doc;
 }
@@ -286,9 +333,9 @@ async function openYear(year) {
 // The year dropdown: every saved year, plus the one on screen
 async function renderYearPicker() {
     const select = document.getElementById('yearPicker');
-    if (!select || !cloudStore || memberMode) return;
+    if (!select || !cloudStore) return;
     let years = [];
-    try { years = await cloudStore.listYears(); } catch (e) { console.warn('Could not list years:', e); }
+    try { years = await ys().listYears(); } catch (e) { console.warn('Could not list years:', e); }
     if (!years.some(y => y.year === currentYear)) years.push({ year: currentYear, closedOn: null });
     years.sort((a, b) => b.year - a.year);
     const label = y => `${y.year}–${String(y.year + 1).slice(-2)}${y.closedOn ? ' (archived)' : ''}`;
@@ -336,7 +383,7 @@ async function writeCurrentYear(force = false) {
     const json = serializeAppData();
     const compact = JSON.stringify(appData);
     if (compact.length > MAX_YEAR_DOC_CHARS) throw new Error('this year\'s data is too large to store (over 1 MB)');
-    const r = await cloudStore.putYear(currentYear, compact, lastKnownRev, force, { closedOn: appData.yearClosedOn || null });
+    const r = await ys().putYear(currentYear, compact, lastKnownRev, force, { closedOn: appData.yearClosedOn || null });
     if (r.conflict) return 'conflict';
     lastKnownRev = r.rev;
     markClean(json);
@@ -346,7 +393,7 @@ async function writeCurrentYear(force = false) {
 // Returns true once the data is safely saved, false if not
 async function saveData() {
     if (globalThis.APP_STALE) { setStatus('Not saved: the app only half updated. Reload.', 'error'); return false; }
-    if (memberMode) { await saveSharedShopping(); return true; }
+    if (memberMode) await saveSharedShopping();
     if (!cloudStore) { setStatus('Sign in to save', 'error'); return false; }
     try {
         let result = await writeCurrentYear();
@@ -426,7 +473,7 @@ function scheduleAutosave() {
 
 async function autosave() {
     if (globalThis.APP_STALE) return;
-    if (autosaveRunning || !cloudStore || memberMode || !hasUnsavedChanges()) return;
+    if (autosaveRunning || !cloudStore || partnerViewBusy || !hasUnsavedChanges()) return;
     autosaveRunning = true;
     try {
         if (await writeCurrentYear() === 'conflict') {
@@ -446,10 +493,10 @@ async function autosave() {
 // If you have unsaved edits here, nothing is replaced; you're told instead.
 let remoteCheckRunning = false;
 async function checkForRemoteChanges() {
-    if (!cloudStore || memberMode || currentYear === null || remoteCheckRunning || autosaveRunning) return;
+    if (!cloudStore || partnerViewBusy || currentYear === null || remoteCheckRunning || autosaveRunning) return;
     remoteCheckRunning = true;
     try {
-        const rev = await cloudStore.getYearRev(currentYear);
+        const rev = await ys().getYearRev(currentYear);
         if (rev === lastKnownRev) return;
         if (hasUnsavedChanges()) {
             setStatus('Changed on another device. Reload, or Save to overwrite', 'error');
@@ -465,29 +512,122 @@ async function checkForRemoteChanges() {
 }
 
 function warnBeforeLeaving(e) {
-    if (!(memberMode ? false : hasUnsavedChanges()) && !shoppingHasUnsaved() && !calendarHasUnsaved()) return;
+    if (!hasUnsavedChanges() && !shoppingHasUnsaved() && !calendarHasUnsaved()) return;
     e.preventDefault();
     e.returnValue = '';
 }
 
-// Signed in as someone the owner shared Shopping with: only the
-// Shopping tab, from the owner's shared document. No finances.
+// Signed in as someone the owner shares with (your partner): her own
+// finances in her own years, and the owner's Shopping and Calendar,
+// shared. No Home, Home Loans or From Claude. Her pages are linked to the
+// owner, who can see and edit them with View as.
 async function enterMemberMode(share) {
     memberMode = true;
     stopConnector();
     document.body?.classList.add('member-mode');
-    appData = normalizeAppData(DEFAULT_DATA);
-    markCleanAfterRender = true;
-    try {
-        await startSharedShopping(share.owner, { member: true, ownerName: share.ownerName || '' });
-        await startSharedCalendar(share.owner, { member: true });
-        setStatus(`Shared by ${share.ownerName || 'the owner'}`, '');
-    } catch (e) {
-        console.error('Shared shopping failed:', e);
-        setStatus('Couldn\'t open the shared shopping: ' + e.message, 'error');
+    // Her pages are linked to the person sharing with her, once she says
+    // yes (asked again only if someone else starts sharing with her)
+    let linked = false;
+    if (cloudStore.linkPartner) {
+        try {
+            const user = await cloudStore.getUser();
+            const who = String(share.ownerName || '').trim().split(/[\s@]+/)[0] || 'The person sharing with you';
+            linked = user?.partnerOwner === share.owner
+                || confirm(`${who} shares Shopping and Calendar with you.\n\nLet ${who} see and edit your own pages too (Income, Expenses, Tax and the rest)?`);
+            if (linked) await cloudStore.linkPartner(share.owner, share.ownerName || '');
+            else if (user?.partnerOwner) await cloudStore.unlinkPartner();
+        } catch (e) { console.warn('Couldn\'t link your pages:', e); linked = false; }
     }
-    document.querySelector?.('.tab[data-tab="shopping"]')?.click();
+    renderPartnerNote(linked ? share : null);
+    await openStartYear(share);
+    const active = document.querySelector?.('.tab.active');
+    if (active && ['home', 'rates', 'claude'].includes(active.dataset.tab)) document.querySelector?.('.tab[data-tab="dashboard"]')?.click();
     updateUI();
+}
+
+// Says who can see her pages (bottom of the page list)
+function renderPartnerNote(share) {
+    const el = document.getElementById('partnerNote');
+    if (!el) return;
+    const who = share ? (String(share.ownerName || '').trim().split(/[\s@]+/)[0] || 'The person sharing with you') : '';
+    el.textContent = share ? `${who} can see and edit your pages` : '';
+    el.style.display = share ? '' : 'none';
+}
+
+// ================================================================
+// VIEW AS PARTNER - her own pages, from her own years. You can edit them,
+// and changes save to her data. Your data is put aside meanwhile and comes
+// back, unsaved edits included, when you stop. (Calendar and Shopping
+// stay look-only, see calTogglePreview.)
+// ================================================================
+let partnerView = null;       // { uid, name, stash } while her data is on screen
+let partnerViewBusy = false;  // switching between yours and hers
+
+function canViewPartnerData() {
+    return !!(cloudStore && cloudStore.findPartners && cloudStore.forUser && !memberMode);
+}
+
+async function startPartnerView(partner) {
+    if (!canViewPartnerData()) return false;
+    partnerViewBusy = true;
+    try {
+        let found = [];
+        try { found = await cloudStore.findPartners(); } catch (e) { console.warn('Couldn\'t look for her pages:', e); }
+        const her = found.find(p => p.uid === partner.uid) || found[0];
+        if (!her) return false;
+        if (hasUnsavedChanges()) await saveData();
+        clearTimeout(autosaveTimer);
+        partnerView = {
+            uid: her.uid, name: her.name || partner.name,
+            stash: { appData, currentYear, lastKnownRev, lastSavedJson, lastSeenJson, otherYears, legacyShopping }
+        };
+        yearStore = cloudStore.forUser(her.uid);
+        let user = null;
+        try { user = await yearStore.getUser(); } catch (e) { }
+        await openYear(user?.currentYear ?? getCurrentFinancialYear().start.getFullYear());
+        setStatus(`Showing ${calFirstName(partnerView.name)}'s pages. Changes save to her data.`, '');
+        return true;
+    } catch (e) {
+        console.error('Opening her pages failed:', e);
+        setStatus('Couldn\'t open her pages: ' + e.message, 'error');
+        restoreOwnData();
+        return false;
+    } finally {
+        partnerViewBusy = false;
+    }
+}
+
+// Save her changes, then put your own data back
+async function stopPartnerView() {
+    if (!partnerView) return;
+    partnerViewBusy = true;
+    try {
+        if (hasUnsavedChanges() && !(await saveData())) {
+            if (!confirm('Her latest changes aren\'t saved. Stop viewing anyway and lose them?')) return false;
+        }
+        restoreOwnData();
+        return true;
+    } finally {
+        partnerViewBusy = false;
+    }
+}
+
+function restoreOwnData() {
+    if (!partnerView) { yearStore = null; return; }
+    const st = partnerView.stash;
+    partnerView = null;
+    yearStore = null;
+    clearTimeout(autosaveTimer);
+    appData = st.appData;
+    currentYear = st.currentYear;
+    lastKnownRev = st.lastKnownRev;
+    lastSavedJson = st.lastSavedJson;
+    lastSeenJson = st.lastSeenJson;
+    legacyShopping = st.legacyShopping;
+    markCleanAfterRender = false;
+    otherYears = st.otherYears || {};
+    otherYearsStamp++;
+    renderYearPicker();
 }
 
 // ================================================================
@@ -548,7 +688,7 @@ async function importDataTexts(texts) {
     }
     if (!years.length) return false;
     const label = y => `${y}–${String(y + 1).slice(-2)}`;
-    const existing = new Set((await cloudStore.listYears()).map(y => y.year));
+    const existing = new Set((await ys().listYears()).map(y => y.year));
     const clashes = years.filter(y => existing.has(y.data.financialYear));
     if (clashes.length && !confirm(`Replace what's saved for ${clashes.map(y => label(y.data.financialYear)).join(', ')} with the imported file${clashes.length > 1 ? 's' : ''}?`)) return false;
     if (hasUnsavedChanges() && !(await saveData()) &&
@@ -558,12 +698,12 @@ async function importDataTexts(texts) {
         for (const { data } of years) {
             const compact = JSON.stringify(data);
             if (compact.length > MAX_YEAR_DOC_CHARS) throw new Error(`${label(data.financialYear)} is too large to store (over 1 MB)`);
-            await cloudStore.putYear(data.financialYear, compact, 0, true, { closedOn: data.yearClosedOn || null });
+            await ys().putYear(data.financialYear, compact, 0, true, { closedOn: data.yearClosedOn || null });
         }
         // Work in the latest year from now on
-        const user = await cloudStore.getUser();
+        const user = await ys().getUser();
         const latest = Math.max(user?.currentYear ?? 0, ...years.map(y => y.data.financialYear));
-        await cloudStore.setCurrentYear(latest);
+        await ys().setCurrentYear(latest);
         await openYear(latest);
         const added = typeof absorbImportedEvents === 'function' ? absorbImportedEvents() : 0;
         setStatus(`Imported ${years.length} file${years.length > 1 ? 's' : ''}${added ? ` (${added} calendar entr${added === 1 ? 'y' : 'ies'} added)` : ''}`, '');
@@ -604,7 +744,7 @@ async function startNewFinancialYear() {
     const newYear = oldYear + 1;
     const label = y => `${y}–${String(y + 1).slice(-2)}`;
     const stillRunning = new Date() <= FY_END;
-    if ((await cloudStore.listYears()).some(y => y.year === newYear)) {
+    if ((await ys().listYears()).some(y => y.year === newYear)) {
         alert(`${label(newYear)} has already been started. Pick it from the year list.`);
         return;
     }
@@ -634,9 +774,11 @@ async function startNewFinancialYear() {
     lastKnownRev = 0;
     updateUI();
     const saved = await saveData();
-    if (saved) await cloudStore.setCurrentYear(newYear);
+    if (saved) await ys().setCurrentYear(newYear);
     else setStatus(`${label(newYear)} not saved yet - press Save`, 'error');
     await renderYearPicker();
+    otherYears = {}; otherYearsStamp++;
+    loadOtherYears();
     alert([
         `${label(newYear)} started.${saved ? '' : ' Press Save to keep it.'}`,
         '',

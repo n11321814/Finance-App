@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['shopping-data.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['shopping-data.js'] = '20261221-212507';
 // ================================================================
 // SHOPPING DATA - the built-in starting point. Your own meal list
 // (uploaded from Excel on the Shopping tab) replaces DEFAULT_MEAL_BOOK

@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['charts.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['charts.js'] = '20261221-212507';
 // ================================================================
 // CHARTS - Expense Breakdown Pie Chart only
 // ================================================================

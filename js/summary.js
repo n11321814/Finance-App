@@ -1,4 +1,4 @@
-(globalThis.APP_FILES = globalThis.APP_FILES || {})['summary.js'] = '20261219-222456';
+(globalThis.APP_FILES = globalThis.APP_FILES || {})['summary.js'] = '20261221-212507';
 // ================================================================
 // END-OF-YEAR SUMMARY - one printable page for tax time: income by
 // job, deductions, share sales, estimated tax, spending and net worth.
@@ -46,7 +46,7 @@ function getYearSummary() {
     const liabilities = (appData.liabilities || []).reduce((s, l) => s + (l.value || 0), 0);
     return {
         yearOver: new Date() > FY_END,
-        jobs: JOBS.map(j => ({ name: j.name, paid: paidByJob[j.id] || 0, expected: projection.byJob[j.id] || 0 })),
+        jobs: getJobs().map(j => ({ name: j.name, paid: paidByJob[j.id] || 0, expected: projection.byJob[j.id] || 0 })),
         paidTotal: projection.actualToDate, expectedTotal: projection.annual,
         deductions, deductionsTotal, cgt, taxable, tax,
         spending, spendingTotal,
